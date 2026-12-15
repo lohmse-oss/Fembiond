@@ -30,6 +30,8 @@ data class Settings(
     val weeklyReview: Boolean = true,
     /** Systemfarben (Material You) statt der Fembiond-Palette. */
     val dynamicColor: Boolean = false,
+    /** Zyklusbeginn (EpochDay), für den die Progesteron-Abfrage an Zyklustag 14 abgelehnt wurde. */
+    val progesteroneAskDismissedCycleStart: Long? = null,
 )
 
 private val Context.dataStore by preferencesDataStore("settings")
@@ -50,6 +52,7 @@ class SettingsStore(private val context: Context) {
         val mrs = intPreferencesKey("mrsInterval")
         val weekly = booleanPreferencesKey("weeklyReview")
         val dynamic = booleanPreferencesKey("dynamicColor")
+        val progesteroneDismissed = longPreferencesKey("progesteroneAskDismissed")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
@@ -68,6 +71,7 @@ class SettingsStore(private val context: Context) {
             mrsIntervalDays = p[K.mrs] ?: 28,
             weeklyReview = p[K.weekly] ?: true,
             dynamicColor = p[K.dynamic] ?: false,
+            progesteroneAskDismissedCycleStart = p[K.progesteroneDismissed],
         )
     }
 
@@ -88,6 +92,7 @@ class SettingsStore(private val context: Context) {
             p[K.mrs] = n.mrsIntervalDays
             p[K.weekly] = n.weeklyReview
             p[K.dynamic] = n.dynamicColor
+            n.progesteroneAskDismissedCycleStart?.let { p[K.progesteroneDismissed] = it } ?: p.remove(K.progesteroneDismissed)
         }
     }
 }

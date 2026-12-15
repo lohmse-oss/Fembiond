@@ -20,11 +20,14 @@ import de.fembiond.app.domain.TermRanking
 import de.fembiond.app.domain.Valence
 import de.fembiond.app.domain.VocabItem
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -90,6 +93,12 @@ data class AppData(
             val last = gad.maxOfOrNull { it.date } ?: return occurrences.isNotEmpty()
             return ChronoUnit.DAYS.between(last, today) >= settings.gadIntervalDays
         }
+
+    /** Kein aktives zyklisches Medikament, das Zyklustag 14 abdeckt (z. B. Progesteron 14–25). */
+    val progesteronePhaseMissing: Boolean
+        get() = medications.none {
+            it.schedule == ScheduleType.CYCLIC && it.activeOn(today) && 14 in (it.cycleDayFrom ?: 0)..(it.cycleDayTo ?: -1)
+        }
 }
 
 @Serializable
@@ -139,7 +148,15 @@ class Repository(
     private val vocab: Flow<Triple<List<TermEntity>, List<SynonymEntity>, Triple<List<IntakeEntity>, List<GadEntity>, List<EventEntity>>>> =
         combine(dao.terms(), dao.synonyms(), dao.intakes(), dao.gad(), dao.events()) { t, s, i, g, e -> Triple(t, s, Triple(i, g, e)) }
 
-    val data: StateFlow<AppData?> = combine(base, records, vocab) { b, r, v -> build(b, r, v) }
+    /** Aktuelles Datum; emittiert sofort und nach jedem Tageswechsel erneut. */
+    private val date: Flow<LocalDate> = flow {
+        while (true) {
+            emit(LocalDate.now())
+            delay(30_000)
+        }
+    }.distinctUntilChanged()
+
+    val data: StateFlow<AppData?> = combine(base, records, vocab, date) { b, r, v, today -> build(b, r, v, today) }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     private var cachedParserKey: Int = 0
@@ -149,8 +166,8 @@ class Repository(
         b: Triple<Settings, List<PeriodEntity>, Triple<List<MedPhaseEntity>, List<MrsEntity>, ProfileEntity?>>,
         r: Triple<List<OccurrenceRow>, List<EntryEntity>, Pair<List<PanicEntity>, List<PanicTermRow>>>,
         v: Triple<List<TermEntity>, List<SynonymEntity>, Triple<List<IntakeEntity>, List<GadEntity>, List<EventEntity>>>,
+        today: LocalDate,
     ): AppData {
-        val today = LocalDate.now()
         val (settings, periodE, extra) = b
         val (medE, mrsE, profileE) = extra
         val periods = periodE.map { it.toDomain() }

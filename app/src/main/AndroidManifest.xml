@@ -42,6 +42,7 @@
             <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="false" />
         </service>
         <receiver android:name=".IntakeActionReceiver" android:exported="false" />
+        <receiver android:name=".ProgesteroneActionReceiver" android:exported="false" />
         <receiver
             android:name=".widget.CycleWidgetReceiver"
             android:exported="true"

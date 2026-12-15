@@ -85,6 +85,21 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
             Reminders.notify(applicationContext, nid, "Einnahme: ${m.name}", "Heute laut Schema fällig (${m.scheduleLabel()}).", Routes.HOME,
                 listOf(Reminders.Action("Eingenommen", taken)))
         }
+        val cur = data.summary.current
+        if (cur != null && cur.cycleDay == 14 && data.progesteronePhaseMissing &&
+            data.settings.progesteroneAskDismissedCycleStart != cur.cycleStart.toEpochDay()
+        ) {
+            val nid = 5000
+            val yes = android.app.PendingIntent.getBroadcast(
+                applicationContext, nid,
+                Intent(applicationContext, ProgesteroneActionReceiver::class.java)
+                    .putExtra(ProgesteroneActionReceiver.EXTRA_NOTIFICATION, nid),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            Reminders.notify(applicationContext, nid, "Zyklustag 14",
+                "Neue Behandlungsphase mit Progesteron beginnen (Zyklustag 14–25)?", Routes.HOME,
+                listOf(Reminders.Action("Ja, anlegen", yes)))
+        }
         val risks = de.fembiond.app.domain.StressForecast.upcoming(data.summary, data.events, data.episodes, data.occurrences, today, 1)
         data.events.filter { it.date == today.plusDays(1) }.forEach { e ->
             val risk = risks.firstOrNull { it.event.id == e.id }
