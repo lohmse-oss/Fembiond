@@ -70,6 +70,7 @@ import de.fembiond.app.Routes
 import de.fembiond.app.data.AppData
 import de.fembiond.app.domain.Category
 import de.fembiond.app.domain.CycleEngine
+import de.fembiond.app.domain.MedicationPhase
 import de.fembiond.app.domain.Phase
 import de.fembiond.app.domain.ScheduleType
 import de.fembiond.app.domain.StrawStage
@@ -212,6 +213,30 @@ fun HomeScreen(vm: AppViewModel, data: AppData, nav: NavController) {
                         OutlinedButton(onClick = { vm.run { startPeriod(today) } }, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.WaterDrop, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Periode beginnt heute")
                         }
+                    }
+                }
+            }
+
+            if (current.cycleDay == 14 && data.progesteronePhaseMissing &&
+                data.settings.progesteroneAskDismissedCycleStart != current.cycleStart.toEpochDay()
+            ) {
+                SectionCard(title = "Zyklustag 14", icon = Icons.Rounded.Medication) {
+                    HintText("Möchtest du eine neue Behandlungsphase mit Progesteron beginnen (Zyklustag 14–25)?")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = {
+                            vm.run {
+                                saveMedication(
+                                    MedicationPhase(
+                                        name = "Progesteron", form = "oral", dose = "", schedule = ScheduleType.CYCLIC,
+                                        cycleDayFrom = 14, cycleDayTo = 25, start = today,
+                                        note = "12 Tage ab Zyklustag 14, danach Neubefund",
+                                    )
+                                )
+                            }
+                        }, modifier = Modifier.weight(1f)) { Text("Ja, anlegen") }
+                        OutlinedButton(onClick = {
+                            vm.run { updateSettings { it.copy(progesteroneAskDismissedCycleStart = current.cycleStart.toEpochDay()) } }
+                        }, modifier = Modifier.weight(1f)) { Text("Nicht dieser Zyklus") }
                     }
                 }
             }

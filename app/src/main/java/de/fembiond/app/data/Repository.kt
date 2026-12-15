@@ -93,6 +93,12 @@ data class AppData(
             val last = gad.maxOfOrNull { it.date } ?: return occurrences.isNotEmpty()
             return ChronoUnit.DAYS.between(last, today) >= settings.gadIntervalDays
         }
+
+    /** Kein aktives zyklisches Medikament, das Zyklustag 14 abdeckt (z. B. Progesteron 14–25). */
+    val progesteronePhaseMissing: Boolean
+        get() = medications.none {
+            it.schedule == ScheduleType.CYCLIC && it.activeOn(today) && 14 in (it.cycleDayFrom ?: 0)..(it.cycleDayTo ?: -1)
+        }
 }
 
 @Serializable
