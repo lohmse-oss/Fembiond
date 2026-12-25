@@ -145,7 +145,11 @@ object Guide {
 - Die Zahl neben vergangenen Ereignissen ist die höchste Unruhe-Stufe in den 3 Tagen davor bis zum Ereignistag.
 """.trimIndent()),
         GuideSection("meds", "Medikation", Icons.Rounded.Medication, """
-- Jede **Behandlungsphase** hat Start und optional Ende. Ändert sich Dosis oder Schema, nutze **Ändern** – die alte Phase bleibt für Vergleiche erhalten.
+- Jede **Behandlungsphase** hat Start und optional Ende.
+- **Korrigieren** ändert Name, Datum, Dosis oder Notiz rückwirkend – es entsteht kein neuer Eintrag. Nutze das für Tippfehler oder einen anderen Namen.
+- **Neue Dosis / neues Schema** nur, wenn sich die Behandlung wirklich ändert: Die bisherige Phase endet, die neue beginnt – beide bleiben für Vergleiche erhalten.
+- Die Schreibweise ist egal: „Progesteron“, der Name des Präparats oder beides zusammen werden als **dieselbe Behandlung** erkannt und in der Auswertung zusammengefasst. Leerzeichen, Striche und ® spielen keine Rolle.
+- Ist dieselbe Behandlung versehentlich doppelt eingetragen, bietet die App **Zusammenführen** an – abgehakte Einnahmen bleiben erhalten.
 - Bei zyklischem Schema erinnert die App an fälligen Tagen; die Einnahme hakst du auf dem Startbildschirm oder direkt im Widget ab.
 - Zyklen unter Medikation werden markiert und fließen nicht in die natürliche Grundlinie und die Perimenopause-Einordnung ein.
 """.trimIndent()),
@@ -162,7 +166,10 @@ object Guide {
 - **Zykluslänge**: Balken pro Zyklus (Beere = Periode). Warnsymbol = deutliche Abweichung, Kapsel = unter Medikation.
 - **Wann tritt was auf?** (Heatmap): je dunkler, desto häufiger tritt ein Begriff an diesem Zyklustag auf. Feld antippen für Details.
 - **Vor der Periode vs. danach**: vergleicht die 7 Tage vor der Periode mit Tag 4–10 (DRSP-Methode). Ab etwa 30 % Zunahme gilt ein Muster als deutlich.
+- **Wiederkehrende Unruhe im Zyklus**: zählt je Zyklus, an welchen Zyklustagen Unruhe auftrat („in 5 von 9 Zyklen an Zyklustag 21–23“). Das funktioniert auch, wenn früher nur die unruhigen Tage nachgetragen wurden. Hinterlegte Bereiche wiederholen sich in mindestens der Hälfte der Zyklen.
 - **Unruhe nach Phase**: Anzahl, mittlere Stufe und relative Häufigkeit (1× = Durchschnitt; berücksichtigt, wie lang die Phasen sind).
+- **Vorher / Nachher Medikation**: Balken je Kennzahl auf gemeinsamer Skala. Sind für einen Abschnitt fast nur unruhige Tage erfasst (z. B. nachgetragen), weist die App darauf hin – Häufigkeiten sind dann nicht fair vergleichbar.
+- **Diagramme**: Punkt oder Säule antippen (oder waagerecht ziehen) zeigt den genauen Wert. Lücken bedeuten Wochen ohne Einträge.
 - **Unruhe rund um Ereignisse**: mittlere höchste Stufe an den Tagen vor und nach Ereignissen – zeigt, wie sich Erwartungsunruhe aufbaut. Dazu Auswertungen nach Ereignisart und nach Zeitpunkt im Zyklus.
 - **Jahresübersicht**: ein Kästchen pro Tag der letzten 12 Monate, gefärbt nach Unruhe; Periodentage umrandet.
 - **Zyklen übereinander**: die letzten Zyklen nach Zyklustag übereinandergelegt (Unruhe, Schlaf, Energie oder Hitzewallungen). Die kräftige Linie ist der Mittelwert.
@@ -185,7 +192,10 @@ object Guide {
 - Ist die App-Sperre aktiv, zeigt das Widget keine Gesundheitsdaten.
 """.trimIndent()),
         GuideSection("export", "Export & Sicherung", Icons.Rounded.Backup, """
-- **Für einen KI-Agenten**: strukturierter Text mit Erklärung und Daten (JSON) – über Teilen oder Kopieren an einen Assistenten geben.
+- **Was ist enthalten?** zeigt, wie viele Tage, Unruhe-Episoden und Einnahmen im gewählten Zeitraum liegen, wann der letzte Eintrag war und ob etwas außerhalb des Zeitraums fehlt. Voreingestellt ist „Alles“.
+- **Für einen KI-Agenten**: strukturierter Text mit Erklärung und Daten (JSON). Am sichersten **als Datei teilen** – Chat-Fenster und Zwischenablage kürzen lange Texte manchmal.
+- Jeder Export beginnt mit einer Übersicht zur Vollständigkeit und endet mit einer **Ende-Markierung**. Fehlt sie beim Empfänger, wurde der Text abgeschnitten.
+- **Daten zur Prüfung**: alle Rohdaten mit Rechenweg als JSON-Datei – immer vollständig, unabhängig vom Zeitraum.
 - **Arztbericht (PDF)**: Zyklen, Medikation, Unruhe nach Phase und rund um Ereignisse, Häufigkeiten nach Zyklustag.
 - **Sicherung**: passwortgeschützte Datei. Da es keine Cloud gibt, regelmäßig sichern, z. B. auf einen Computer. Ohne Passwort lässt sie sich nicht öffnen.
 """.trimIndent()),

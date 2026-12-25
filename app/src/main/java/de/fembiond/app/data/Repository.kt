@@ -5,6 +5,7 @@ import de.fembiond.app.domain.CycleEngine
 import de.fembiond.app.domain.CycleSummary
 import de.fembiond.app.domain.GadRecord
 import de.fembiond.app.domain.Lexicon
+import de.fembiond.app.domain.MedicationNames
 import de.fembiond.app.domain.MedicationPhase
 import de.fembiond.app.domain.Episode
 import de.fembiond.app.domain.MrsRecord
@@ -368,12 +369,20 @@ class Repository(
 
     // ---------- Medikation ----------
 
-    suspend fun saveMedication(m: MedicationPhase): Long = dao.upsertMedPhase(
-        MedPhaseEntity(
-            id = m.id, name = m.name, form = m.form, dose = m.dose, schedule = m.schedule.name,
-            dayFrom = m.cycleDayFrom, dayTo = m.cycleDayTo, start = m.start.toEpochDay(), end = m.end?.toEpochDay(),
-            review = m.reviewDate?.toEpochDay(), note = m.note,
-        )
+    /** Speichert eine Phase; Name und Dosis werden dabei einheitlich geschrieben („FAMENITA® l“ → „FAMENITA l“, „200mg“ → „200 mg“). */
+    suspend fun saveMedication(m: MedicationPhase): Long = dao.upsertMedPhase(m.toEntity())
+
+    /** Führt doppelt angelegte Phasen derselben Behandlung zu einer zusammen – abgehakte Einnahmen bleiben erhalten. */
+    suspend fun mergeMedications(cluster: List<MedicationPhase>) {
+        if (cluster.size < 2) return
+        val merged = MedicationNames.merged(cluster)
+        dao.mergeMedPhases(merged.toEntity(), cluster.map { it.id }.filter { it != merged.id })
+    }
+
+    private fun MedicationPhase.toEntity() = MedPhaseEntity(
+        id = id, name = MedicationNames.clean(name).ifBlank { name.trim() }, form = form, dose = MedicationNames.cleanDose(dose), schedule = schedule.name,
+        dayFrom = cycleDayFrom, dayTo = cycleDayTo, start = start.toEpochDay(), end = end?.toEpochDay(),
+        review = reviewDate?.toEpochDay(), note = note,
     )
 
     suspend fun deleteMedication(id: Long) = dao.deleteMedPhase(id)

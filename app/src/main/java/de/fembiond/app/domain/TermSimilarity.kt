@@ -38,9 +38,20 @@ object TermSimilarity {
             return 0.85 to "gleiche Wortteile"
         }
         val allowed = when { minOf(ja.length, jb.length) <= 4 -> 0; minOf(ja.length, jb.length) <= 8 -> 1; else -> 2 }
-        if (allowed > 0 && kotlin.math.abs(ja.length - jb.length) <= allowed && TermParser.damerauLevenshtein(ja, jb) <= allowed) return 0.8 to "fast gleich geschrieben"
+        if (allowed > 0 && kotlin.math.abs(ja.length - jb.length) <= allowed && TermParser.damerauLevenshtein(ja, jb) <= allowed && !differentCompound(ja, jb)) return 0.8 to "fast gleich geschrieben"
         if (minOf(ja.length, jb.length) >= 5 && (ja.startsWith(jb) || jb.startsWith(ja))) return 0.7 to "gleicher Wortanfang"
         return null
+    }
+
+    /**
+     * Gleiches Grundwort, anderer Wortanfang („Beckenschmerz“ / „Rückenschmerz“): zwei verschiedene Begriffe, kein Tippfehler.
+     * Ein Tippfehler ändert im vorderen Wortteil meist nur einen Buchstaben.
+     */
+    private fun differentCompound(a: String, b: String): Boolean {
+        val suffix = a.reversed().commonPrefixWith(b.reversed()).length
+        if (suffix < 5) return false
+        val pa = a.dropLast(suffix); val pb = b.dropLast(suffix)
+        return pa.length >= 2 && pb.length >= 2 && TermParser.damerauLevenshtein(pa, pb) >= 2
     }
 
     /**

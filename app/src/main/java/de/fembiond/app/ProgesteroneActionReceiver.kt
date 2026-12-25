@@ -4,8 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
-import de.fembiond.app.domain.MedicationPhase
-import de.fembiond.app.domain.ScheduleType
+import de.fembiond.app.domain.MedicationNames
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -17,13 +18,9 @@ class ProgesteroneActionReceiver : BroadcastReceiver() {
         val pending = goAsync()
         app.scope.launch {
             try {
-                app.repository.saveMedication(
-                    MedicationPhase(
-                        name = "Progesteron", form = "oral", dose = "", schedule = ScheduleType.CYCLIC,
-                        cycleDayFrom = 14, cycleDayTo = 25, start = LocalDate.now(),
-                        note = "12 Tage ab Zyklustag 14, danach Neubefund",
-                    )
-                )
+                // Name, Dosis und Schema der letzten zyklischen Phase übernehmen – sonst entstünde jedes Mal ein neuer Name
+                val known = kotlinx.coroutines.withTimeoutOrNull(3000) { app.repository.data.filterNotNull().first() }?.medications.orEmpty()
+                app.repository.saveMedication(MedicationNames.nextCyclicPhase(known, LocalDate.now()))
                 NotificationManagerCompat.from(context).cancel(notificationId)
                 de.fembiond.app.widget.CycleWidget.refresh(context)
             } finally {

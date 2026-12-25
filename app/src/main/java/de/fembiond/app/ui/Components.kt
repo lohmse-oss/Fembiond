@@ -337,43 +337,6 @@ fun HeatmapView(map: Heatmap, modifier: Modifier = Modifier) {
     }
 }
 
-/** Einfaches Liniendiagramm mit Punkten; null-Werte erzeugen Lücken. */
-@Composable
-fun LineChart(
-    values: List<Double?>,
-    labels: List<String>,
-    minY: Double,
-    maxY: Double,
-    color: Color,
-    modifier: Modifier = Modifier,
-) {
-    val grid = MaterialTheme.colorScheme.outlineVariant
-    Column(modifier) {
-        Canvas(Modifier.fillMaxWidth().height(120.dp)) {
-            val n = values.size
-            if (n == 0) return@Canvas
-            val stepX = if (n == 1) 0f else size.width / (n - 1)
-            fun y(v: Double) = size.height - ((v - minY) / (maxY - minY)).toFloat().coerceIn(0f, 1f) * size.height
-            for (i in 0..4) {
-                val gy = size.height * i / 4
-                drawLine(grid, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
-            }
-            var prev: Offset? = null
-            values.forEachIndexed { i, v ->
-                if (v == null) { prev = null; return@forEachIndexed }
-                val p = Offset(if (n == 1) size.width / 2 else i * stepX, y(v))
-                prev?.let { drawLine(color, it, p, strokeWidth = 5f, cap = StrokeCap.Round) }
-                drawCircle(color, 7f, p)
-                prev = p
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            labels.firstOrNull()?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-            if (labels.size > 1) Text(labels.last(), style = MaterialTheme.typography.labelSmall)
-        }
-    }
-}
-
 /** Horizontaler Balken für Verhältnisse 0..1. */
 @Composable
 fun RatioBar(label: String, value: Double, valueText: String, color: Color, icon: ImageVector? = null) {

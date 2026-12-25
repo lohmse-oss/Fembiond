@@ -45,6 +45,9 @@ import de.fembiond.app.domain.AgentExport
 import de.fembiond.app.domain.AnalysisInput
 import de.fembiond.app.domain.Analytics
 import de.fembiond.app.domain.Category
+import de.fembiond.app.domain.ExportCoverage
+import de.fembiond.app.ui.dm
+import androidx.compose.material.icons.rounded.FactCheck
 import de.fembiond.app.export.Backup
 import de.fembiond.app.export.DiagnosticExport
 import androidx.compose.material.icons.rounded.DataObject
@@ -66,7 +69,8 @@ import java.io.File
 fun ExportScreen(vm: AppViewModel, data: AppData, nav: NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var range by remember { mutableStateOf<RangeOption>(RangeOption.Months(6)) }
+    // Standard „Alles“: ein Export soll nichts stillschweigend weglassen
+    var range by remember { mutableStateOf<RangeOption>(RangeOption.All) }
     var categories by remember { mutableStateOf(Category.entries.toSet()) }
     val (from, to) = range.range(data)
     val input = AnalysisInput(data.summary, data.occurrences, data.episodes, data.medications, data.gad, from, to, categories, events = data.events)
@@ -77,10 +81,31 @@ fun ExportScreen(vm: AppViewModel, data: AppData, nav: NavController) {
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     var pendingBackupPassword by remember { mutableStateOf<CharArray?>(null) }
 
+    val coverage = remember(data, from, to) {
+        ExportCoverage.of(data.occurrences, data.episodes, data.periods.map { it.start }, data.intakes.map { it.second }, from, to)
+    }
+
     fun agentText(): String {
-        val notes = data.entries.filter { it.note.isNotBlank() && !it.time.toLocalDate().isBefore(from) && !it.time.toLocalDate().isAfter(to) }
-            .map { it.time.toLocalDate() to it.note }.sortedBy { it.first }
+        fun inRange(d: java.time.LocalDate) = !d.isBefore(from) && !d.isAfter(to)
+        // Freitext aus Tageseinträgen, Unruhe-Episoden und Ereignissen – alles, was im Zeitraum notiert wurde
+        val notes = (
+            data.entries.filter { it.note.isNotBlank() }.map { it.time.toLocalDate() to it.note } +
+                data.episodes.filter { it.note.isNotBlank() }.map { it.date to "Unruhe (Stufe ${it.level}): ${it.note}" } +
+                data.events.filter { it.note.isNotBlank() }.map { it.date to "Ereignis „${it.displayName}“: ${it.note}" }
+            ).filter { inRange(it.first) }.sortedBy { it.first }
         return AgentExport.build(input, result, data.age, data.intakes, notes, data.today, data.mrs)
+    }
+
+    fun shareFile(name: String, mime: String, title: String, content: () -> String) {
+        scope.launch {
+            val file = withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                File(dir, name).also { it.writeText(content()) }
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val send = Intent(Intent.ACTION_SEND).apply { type = mime; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            context.startActivity(Intent.createChooser(send, title))
+        }
     }
 
     val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -109,13 +134,39 @@ fun ExportScreen(vm: AppViewModel, data: AppData, nav: NavController) {
         RangeAndFilter(data, range, { range = it }, categories, { categories = it })
         HintText("Zeitraum ${from.short()} – ${to.short()}. Exporte enthalten keine Namen. Geteilt wird nur, was du selbst teilst.")
 
+        SectionCard(title = "Was ist enthalten?", icon = Icons.Rounded.FactCheck) {
+            Text("Im Zeitraum: ${coverage.summary()}.", style = MaterialTheme.typography.bodyMedium)
+            HintText(listOfNotNull(
+                coverage.lastEntry?.let { "Letzter Tageseintrag ${it.short()}" },
+                coverage.lastEpisode?.let { "letzte Unruhe-Episode ${it.short()}" },
+                coverage.lastIntake?.let { "letzte abgehakte Einnahme ${it.short()}" },
+            ).joinToString(" · ").ifEmpty { "Noch keine Einträge." })
+            val gaps = coverage.lastWeek.filter { it.second.isEmpty() }.map { it.first }
+            if (gaps.isNotEmpty() && coverage.recordedDays > 0) {
+                HintText("In den letzten 7 Tagen des Zeitraums nichts erfasst am ${gaps.joinToString { it.dm() }} – diese Tage fehlen deshalb auch im Export.")
+            }
+            if (coverage.outsideRange > 0) {
+                Text(
+                    "Nicht enthalten, weil außerhalb des Zeitraums: ${coverage.entryDaysTotal - coverage.entryDays} Tage mit Tageseinträgen und ${coverage.episodesTotal - coverage.episodes} Unruhe-Episoden.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                )
+                OutlinedButton(onClick = { range = RangeOption.All }) { Text("Alles einschließen") }
+            } else if (coverage.recordedDays > 0) {
+                HintText("Damit sind alle erfassten Daten enthalten. Jeder Export beginnt mit dieser Übersicht und endet mit einer Ende-Markierung – so lässt sich prüfen, ob beim Übertragen etwas abgeschnitten wurde.")
+            }
+        }
+
         SectionCard(title = "Für einen KI-Agenten", icon = Icons.Rounded.SmartToy) {
             HintText("Strukturierter Text mit Erklärung der Daten und eingebettetem JSON: Zyklen, Abweichungen, Perimenopause-Einordnung, Einträge pro Zyklustag, Unruhe-Episoden mit Stufen, Ereignisse, Medikation und errechnete Zusammenhänge.")
+            HintText("Am sichersten als Datei: Chat-Fenster und Zwischenablage kürzen lange Texte manchmal – dann fehlt das Ende.")
             de.fembiond.app.ui.ChipFlow {
-                Button(onClick = {
+                Button(onClick = { shareFile("fembiond-export-${data.today}.md", "text/markdown", "Daten teilen") { agentText() } }) {
+                    Icon(Icons.Rounded.Share, null); Spacer(Modifier.width(6.dp)); Text("Als Datei teilen")
+                }
+                OutlinedButton(onClick = {
                     val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, agentText()) }
                     context.startActivity(Intent.createChooser(send, "Daten teilen"))
-                }) { Icon(Icons.Rounded.Share, null); Spacer(Modifier.width(6.dp)); Text("Teilen") }
+                }) { Text("Als Text teilen") }
                 OutlinedButton(onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Fembiond Export", agentText()))
@@ -146,24 +197,15 @@ fun ExportScreen(vm: AppViewModel, data: AppData, nav: NavController) {
 
         SectionCard(title = "Daten zur Prüfung (Rohdaten + Rechenweg)", icon = Icons.Rounded.DataObject) {
             HintText("Alle Einträge und die von der App berechneten Zwischenschritte (Zyklen, Zuordnung jedes Tages zu Phase und Vergleichsfenster, ausgewertete Perioden, Ergebnisse) als JSON-Datei. Damit lässt sich nachprüfen, ob die Auswertung plausibel rechnet – z. B. indem du die Datei an Claude gibst. Name und Geburtsdatum sind nicht enthalten.")
+            HintText("Diese Datei enthält immer alle Daten – unabhängig vom oben gewählten Zeitraum.")
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { includeNotes = !includeNotes }) {
                 androidx.compose.material3.Checkbox(includeNotes, { includeNotes = it })
                 Text("Notiztexte einschließen", style = MaterialTheme.typography.bodyMedium)
             }
             de.fembiond.app.ui.ChipFlow {
-                Button(onClick = {
-                    scope.launch {
-                        val file = withContext(Dispatchers.IO) {
-                            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-                            File(dir, "fembiond-daten-${data.today}.json").also { it.writeText(DiagnosticExport.build(data, includeNotes)) }
-                        }
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/json"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(send, "Daten teilen"))
-                    }
-                }) { Icon(Icons.Rounded.Share, null); Spacer(Modifier.width(6.dp)); Text("Als Datei teilen") }
+                Button(onClick = { shareFile("fembiond-daten-${data.today}.json", "application/json", "Daten teilen") { DiagnosticExport.build(data, includeNotes) } }) {
+                    Icon(Icons.Rounded.Share, null); Spacer(Modifier.width(6.dp)); Text("Als Datei teilen")
+                }
                 OutlinedButton(onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Fembiond Daten", DiagnosticExport.build(data, includeNotes)))

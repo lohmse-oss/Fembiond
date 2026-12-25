@@ -237,6 +237,8 @@ fun shortLabel(title: String): String = when {
     title.startsWith("PMS") -> "PMS"
     title.startsWith("Unruhe rund um") -> "Ereignisse"
     title.startsWith("Unruhe nach") -> "Unruhe"
+    title.startsWith("Wiederkehrende Unruhe") -> "Muster"
+    title.startsWith("Was ist enthalten") -> "Inhalt"
     title.startsWith("Zykluslänge") -> "Zykluslänge"
     title.startsWith("Wann tritt") -> "Heatmap"
     title.startsWith("Vorher / Nachher Medikation") -> "Medikation"

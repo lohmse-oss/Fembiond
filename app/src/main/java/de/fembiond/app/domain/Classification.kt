@@ -63,7 +63,7 @@ data class ClassificationResult(
 object Classification {
 
     /** Positive oder neutrale Begriffe sind keine Beschwerden. */
-    val NOT_SYMPTOMS = setOf("ausgeglichen", "fröhlich", "gut geschlafen", "energiegeladen", "Libido hoch", ScaleTerms.SLEEP_QUALITY, ScaleTerms.ENERGY)
+    val NOT_SYMPTOMS = setOf("ausgeglichen", "fröhlich", "gut geschlafen", "energiegeladen", "Libido hoch", "gut vertragen", ScaleTerms.SLEEP_QUALITY, ScaleTerms.ENERGY)
 
     /** Schmerzbegriffe rund um den Unterleib (Dysmenorrhoe). */
     val PELVIC_PAIN = setOf("Krämpfe", "Unterleibsschmerzen", "Regelschmerzen")

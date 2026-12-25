@@ -19,6 +19,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Waves
@@ -48,12 +51,25 @@ import de.fembiond.app.data.AppData
 import de.fembiond.app.domain.AnalysisInput
 import de.fembiond.app.domain.Analytics
 import de.fembiond.app.domain.Category
-import de.fembiond.app.domain.MedicationPhase
+import de.fembiond.app.domain.MedicationGroup
+import de.fembiond.app.domain.MedicationNames
+import de.fembiond.app.domain.PeriodCompare
+import de.fembiond.app.domain.UnrestPattern
+import de.fembiond.app.domain.UnrestPatterns
 import de.fembiond.app.ui.BigNumber
 import de.fembiond.app.ui.ChipFlow
 import de.fembiond.app.ui.HeatmapView
 import de.fembiond.app.ui.HintText
 import de.fembiond.app.ui.LineChart
+import de.fembiond.app.ui.ColumnChart
+import de.fembiond.app.ui.ColumnValue
+import de.fembiond.app.ui.CycleDayChart
+import de.fembiond.app.ui.CompareBars
+import de.fembiond.app.ui.CompareRow
+import de.fembiond.app.ui.Emphasis
+import de.fembiond.app.ui.StatTile
+import de.fembiond.app.ui.niceMax
+import de.fembiond.app.ui.chartColors
 import de.fembiond.app.ui.PhaseLegend
 import de.fembiond.app.ui.RatioBar
 import de.fembiond.app.ui.SectionCard
@@ -82,7 +98,8 @@ sealed class RangeOption(val label: String) {
     data object LastCycle : RangeOption("Letzter Zyklus")
     data class Months(val n: Int) : RangeOption("$n Monate")
     data object All : RangeOption("Alles")
-    data class Medication(val phase: MedicationPhase) : RangeOption(phase.name)
+    /** Zeitraum einer Behandlung – gleiche Behandlung nur einmal, auch wenn sie mehrfach eingetragen wurde. */
+    data class Medication(val group: MedicationGroup) : RangeOption(group.shortLabel)
 
     fun range(data: AppData): Pair<LocalDate, LocalDate> {
         val today = data.today
@@ -97,13 +114,14 @@ sealed class RangeOption(val label: String) {
             }
             is Months -> today.minusMonths(n.toLong()) to today
             All -> earliest to today
-            is Medication -> phase.start to (phase.end ?: today)
+            is Medication -> group.start to (group.end ?: today)
         }
     }
 
     companion object {
         fun options(data: AppData): List<RangeOption> =
-            listOf(LastCycle, Months(3), Months(6), Months(12), All) + data.medications.map { Medication(it) }
+            listOf(LastCycle, Months(3), Months(6), Months(12), All) +
+                MedicationNames.groups(data.medications).filter { !it.isDoseDetail }.map { Medication(it) }
     }
 }
 
@@ -147,22 +165,129 @@ fun RangeAndFilter(
 
 val FILTER_CATEGORIES = Category.entries.filter { it.isDaily }
 
+/** Mittlere höchste Unruhe-Stufe an den Tagen rund um Ereignisse; der Ereignistag ist betont. */
 @Composable
 fun AnticipationChart(points: List<de.fembiond.app.domain.AnticipationPoint>) {
     val maxH = 96.dp
-    Row(Modifier.fillMaxWidth().height(maxH + 36.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        points.forEach { p ->
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                val v = (p.meanMaxLevel ?: 0.0)
-                Text(if (p.meanMaxLevel == null) "–" else v.fmt1(), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                Box(
-                    Modifier.fillMaxWidth().height(maxH * (v / 5.0).toFloat().coerceIn(0.02f, 1f))
-                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                        .background(if (p.offset == 0) MaterialTheme.colorScheme.primary else unrestColor(v.roundToInt().coerceIn(1, 5)).copy(alpha = 0.75f))
-                )
-                Text(if (p.offset == 0) "Tag" else "%+d".format(p.offset), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    val color = chartColors().unrest
+    val summary = "Unruhe rund um Ereignisse: " + points.joinToString { p ->
+        (if (p.offset == 0) "Ereignistag" else "%+d Tage".format(p.offset)) + " " + (p.meanMaxLevel?.fmt1() ?: "keine Angabe")
+    }
+    Column(Modifier.semantics(mergeDescendants = true) { contentDescription = summary }) {
+        Row(Modifier.fillMaxWidth().height(maxH + 20.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            points.forEach { p ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val v = (p.meanMaxLevel ?: 0.0)
+                    Text(if (p.meanMaxLevel == null) "–" else v.fmt1(), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                        color = if (p.offset == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(2.dp))
+                    Box(
+                        Modifier.width(24.dp).height(maxH * (v / 5.0).toFloat().coerceIn(0.02f, 1f))
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                            .background(if (p.offset == 0) color else color.copy(alpha = 0.5f))
+                    )
+                }
             }
         }
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            points.forEach { p ->
+                Text(if (p.offset == 0) "Tag" else "%+d".format(p.offset), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** Wiederkehrende Unruhe-Abschnitte im Zyklus: je Zyklustag, in wie vielen Zyklen Unruhe auftrat. */
+@Composable
+fun UnrestPatternCard(p: UnrestPattern) {
+    if (p.isEmpty || p.cyclesWithData < 2) return
+    SectionCard(title = "Wiederkehrende Unruhe im Zyklus", icon = Icons.Rounded.Insights) {
+        HintText("Gezählt wird je Zyklus: An wie vielen der ${p.cyclesWithData} Zyklen mit Einträgen trat an diesem Zyklustag Unruhe auf? Das funktioniert auch, wenn früher nur die unruhigen Tage nachgetragen wurden.")
+        if (p.windows.isEmpty()) {
+            HintText(if (p.cyclesWithData < UnrestPatterns.MIN_CYCLES) "Für ein Muster braucht es mindestens ${UnrestPatterns.MIN_CYCLES} Zyklen mit Einträgen."
+                else "Bisher kein Abschnitt, der sich in mindestens der Hälfte der Zyklen wiederholt.")
+        } else p.windows.forEach { w ->
+            Row(verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    Text("${w.cycles} von ${w.of}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(w.dayLabel, style = MaterialTheme.typography.titleSmall)
+                    HintText(listOfNotNull(
+                        "Zyklen mit Unruhe in diesem Abschnitt",
+                        "Ø höchste Stufe ${w.meanMaxLevel.fmt1()}",
+                        w.daysBeforePeriod?.takeIf { it <= 10 }?.let { "meist etwa $it Tag${if (it == 1) "" else "e"} vor der Periode" },
+                    ).joinToString(" · "))
+                }
+            }
+        }
+        CycleDayChart(
+            counts = p.perDay.map { it.cycles },
+            maxCount = p.cyclesWithData,
+            highlight = p.windows.map { it.fromDay..it.toDay },
+            color = chartColors().unrest,
+            title = "Zyklen mit Unruhe je Zyklustag",
+            describe = { day, count ->
+                val level = p.perDay.getOrNull(day - 1)?.meanLevel
+                "Zyklustag $day: $count von ${p.cyclesWithData}" + (level?.let { " · Ø Stufe ${it.fmt1()}" } ?: "")
+            },
+            summary = "Zyklen mit Unruhe je Zyklustag, ${p.cyclesWithData} Zyklen mit Einträgen. " +
+                (if (p.windows.isEmpty()) "Kein wiederkehrender Abschnitt." else p.windows.joinToString { "${it.dayLabel}: ${it.cycles} von ${it.of} Zyklen" }),
+        )
+        HintText("Hinterlegt = wiederkehrender Abschnitt. Säule antippen für Details.")
+        p.premenstrual?.takeIf { it.of >= 2 }?.let { pre ->
+            HorizontalDivider()
+            RatioBar("Letzte ${UnrestPatterns.PRE_DAYS} Tage vor der Periode", pre.share, "${pre.cycles} von ${pre.of} Zyklen", chartColors().unrest)
+            HintText("Unabhängig von der Zykluslänge gezählt" + (pre.meanMaxLevel?.let { " · Ø höchste Stufe ${it.fmt1()}" } ?: "") + ".")
+        }
+        HintText("Ein Muster ist ein Hinweis für das Arztgespräch, keine Diagnose.")
+    }
+}
+
+/** Vergleich ohne / mit Medikation: gleiche Behandlung zusammengefasst, je Kennzahl gemeinsame Skala. */
+@Composable
+fun MedicationCompareCard(compare: List<PeriodCompare>) {
+    fun rows(value: (PeriodCompare) -> Double?, text: (Double) -> String): List<CompareRow> = compare.map { c ->
+        val v = value(c)
+        CompareRow(c.label, v, v?.let(text) ?: "–", when { c.baseline -> Emphasis.BASELINE; c.detail -> Emphasis.DETAIL; else -> Emphasis.MAIN })
+    }
+    @Composable
+    fun metric(title: String, hint: String?, fixedMax: Double?, value: (PeriodCompare) -> Double?, text: (Double) -> String) {
+        val r = rows(value, text)
+        if (r.count { it.value != null } < 2) return
+        CompareBars(title, r, fixedMax ?: niceMax(r.mapNotNull { it.value }.max()), hint = hint)
+    }
+    SectionCard(title = "Vorher / Nachher Medikation", icon = Icons.Rounded.Medication) {
+        HintText("Gleiche Behandlung wird zusammengefasst – auch wenn sie unter verschiedenen Namen oder in mehreren Abschnitten eingetragen ist.")
+        val mixed = compare.any { !it.dailyTracking } && compare.any { it.dailyTracking }
+        if (mixed) Text(
+            "Achtung beim Vergleich: " + compare.filter { !it.dailyTracking }.joinToString(" und ") { "„${it.label}“" } +
+                " enthält fast nur Tage mit Unruhe (z. B. nachgetragen), die übrigen Abschnitte auch ruhige Tage. Leichte Tage fehlen dort vermutlich – die Zahl ist eine Untergrenze.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+        )
+        metric("Tage mit Unruhe je Zyklus", if (mixed) "Wegen der unterschiedlichen Erfassung nur eingeschränkt vergleichbar." else "Je Zyklus gezählt, soweit die Tage in den Abschnitt fallen.", null, { it.unrestDaysPerCycle }) { it.fmt1() }
+        metric("Mittlere Unruhe-Stufe (1–5)", null, 5.0, { it.meanUnrestLevel }) { "Ø " + it.fmt1() }
+        metric("Unruhe-Episoden pro 30 erfasste Tage", "Nur für Abschnitte, in denen auch ruhige Tage erfasst sind.", null, { it.unrestPer30 }) { it.fmt1() }
+        metric("Schlafqualität (1–5)", null, 5.0, { it.meanSleep }) { "Ø " + it.fmt1() }
+        metric("Energie (1–5)", null, 5.0, { it.meanEnergy }) { "Ø " + it.fmt1() }
+        HorizontalDivider()
+        compare.forEach { c ->
+            Column(Modifier.padding(start = if (c.detail) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(c.label, style = MaterialTheme.typography.titleSmall)
+                HintText(listOfNotNull(
+                    "${c.trackedDays} Tage mit Einträgen",
+                    c.cyclesWithData.takeIf { it > 0 }?.let { "$it ${if (it == 1) "Zyklus" else "Zyklen"}" },
+                    c.panicPer30?.let { "Panik ${it.fmt1()}/30 Tage" },
+                    c.medianCycle?.let { "Zykluslänge ${it.roundToInt()} Tage" },
+                ).joinToString(" · "))
+                if (c.calmDays < Analytics.MIN_CALM_DAYS && c.trackedDays > 0) HintText("Hier sind fast nur Tage mit Unruhe erfasst – eine Häufigkeit pro 30 Tage wäre irreführend und wird deshalb nicht gezeigt.")
+                if (c.topTerms.isNotEmpty()) HintText("Häufig: " + c.topTerms.take(4).joinToString { "${it.first} ${(it.second * 100).roundToInt()} %" })
+            }
+        }
+        HintText("Für belastbare Vergleiche braucht jede Behandlung mehrere Zyklen. Ein Unterschied belegt noch keine Wirkung.")
     }
 }
 
@@ -370,10 +495,10 @@ fun PerimenopauseCard(data: AppData, from: java.time.LocalDate, to: java.time.Lo
                 val weeks = generateSequence(mon(trackedAll.min())) { it.plusWeeks(1) }.takeWhile { !it.isAfter(mon(trackedAll.max())) }.toList()
                 fun inW(w: java.time.LocalDate, d: java.time.LocalDate) = !d.isBefore(w) && !d.isAfter(w.plusDays(6))
                 if (weeks.size >= 2) {
-                    Text("Tage mit Beschwerden pro Kalenderwoche", style = MaterialTheme.typography.labelLarge)
-                    LineChart(
-                        weeks.map { w -> if (trackedAll.any { inW(w, it) }) periDays.count { inW(w, it) }.toDouble() else null },
-                        weeks.map { "KW ${it.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)}" }, 0.0, 7.0, pc.follicular,
+                    ColumnChart(
+                        weeks.map { w -> if (trackedAll.any { inW(w, it) }) ColumnValue(periDays.count { inW(w, it) }) else null },
+                        weeks.map { "KW ${it.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)}" }, pc.follicular,
+                        title = "Tage mit Beschwerden pro Kalenderwoche", unit = { if (it == 1) "1 Tag" else "$it Tage" },
                     )
                     HintText("Lücken = Wochen ohne Einträge.")
                 }
@@ -390,7 +515,8 @@ fun PerimenopauseCard(data: AppData, from: java.time.LocalDate, to: java.time.Lo
                 BigNumber("${last.urogenital}", "urogenital\n(0–12)")
             }
             HintText("${last.date.short()}: ${de.fembiond.app.domain.Mrs.severity(last.total)}")
-            if (mrs.size >= 2) LineChart(mrs.takeLast(12).map { it.total.toDouble() }, mrs.takeLast(12).map { it.date.short() }, 0.0, 44.0, MaterialTheme.colorScheme.primary)
+            if (mrs.size >= 2) LineChart(mrs.takeLast(12).map { it.total.toDouble() }, mrs.takeLast(12).map { it.date.short() }, 0.0, 44.0, MaterialTheme.colorScheme.primary,
+                title = "MRS-Gesamtwert im Verlauf", format = { it.roundToInt().toString() })
         }
     }
 }
@@ -457,8 +583,26 @@ fun AnalysisScreen(data: AppData, nav: NavController) {
                 else "Im gewählten Zeitraum gibt es noch kaum Einträge. Sobald etwas erfasst ist, erscheinen hier nur die Auswertungen, zu denen es Daten gibt.",
             )
         }
+        if (tab == "overview" && result.trackedDays > 0) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatTile("${result.trackedDays}", "Tage mit Einträgen")
+                if (showMind) StatTile("${result.unrestTotal}", "Episoden mit Unruhe", result.panicTotal.takeIf { it > 0 }?.let { "davon $it× Panik" })
+                if (all) result.cycles.median?.let { m -> StatTile("${m.roundToInt()}", "Tage Zyklus (Median)", result.cycles.min?.let { "Spanne $it–${result.cycles.max}" }) }
+            }
+        }
         if (tab == "overview" && result.insights.isNotEmpty()) SectionCard(title = "Erkenntnisse", icon = Icons.Rounded.AutoAwesome, container = MaterialTheme.colorScheme.primaryContainer) {
-            result.insights.forEach { Text("• $it", color = MaterialTheme.colorScheme.onPrimaryContainer) }
+            var allInsights by rememberSaveable { mutableStateOf(false) }
+            val shown = if (allInsights) result.insights else result.insights.take(INSIGHTS_SHOWN)
+            shown.forEach { text ->
+                Row(verticalAlignment = Alignment.Top) {
+                    Box(Modifier.padding(top = 8.dp).size(6.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)))
+                    Spacer(Modifier.width(10.dp))
+                    Text(text, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (result.insights.size > INSIGHTS_SHOWN) androidx.compose.material3.TextButton(onClick = { allInsights = !allInsights }) {
+                Text(if (allInsights) "Weniger anzeigen" else "Alle ${result.insights.size} Erkenntnisse anzeigen", color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
         }
 
         if (tab == "overview" && hasYear) SectionCard(title = "Jahresübersicht", icon = Icons.Rounded.CalendarViewMonth) {
@@ -519,6 +663,8 @@ fun AnalysisScreen(data: AppData, nav: NavController) {
 
         if (tab == "pms" && showPms && pms.symptoms.any { it.preRate > 0 || it.postRate > 0 }) PmsCard(pms)
         if (tab == "peri" && showPeri) PerimenopauseCard(data, from, to, result.trackedDays)
+
+        if (tab == "unrest" && showMind && result.unrestTotal > 0) UnrestPatternCard(result.unrestPattern)
 
         if (tab == "unrest" && showMind && result.unrestTotal > 0) SectionCard(title = "Unruhe nach Zyklusphase", icon = Icons.Rounded.Waves) {
             if (result.unrestTotal == 0) HintText("Im Zeitraum keine Unruhe-Episoden erfasst.") else {
@@ -614,24 +760,7 @@ fun AnalysisScreen(data: AppData, nav: NavController) {
             }
         }
 
-        if (tab == "cycle" && all && result.compare.size >= 2) SectionCard(title = "Vorher / Nachher Medikation", icon = Icons.Rounded.Medication) {
-            result.compare.forEach { c ->
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(c.label, style = MaterialTheme.typography.titleSmall)
-                    HintText(listOfNotNull(
-                        "${c.trackedDays} Tage",
-                        c.unrestPer30?.let { "Unruhe ${it.fmt1()}/30 Tage" },
-                        c.meanUnrestLevel?.let { "Ø Stufe ${it.fmt1()}" },
-                        c.panicPer30?.let { "Panik ${it.fmt1()}/30 Tage" },
-                        c.meanSleep?.let { "Schlaf Ø ${it.fmt1()}" },
-                        c.meanEnergy?.let { "Energie Ø ${it.fmt1()}" },
-                        c.medianCycle?.let { "Zyklus ${it.roundToInt()} Tage" },
-                    ).joinToString(" · "))
-                    if (c.topTerms.isNotEmpty()) HintText("Häufig: " + c.topTerms.take(4).joinToString { "${it.first} ${(it.second * 100).roundToInt()} %" })
-                }
-            }
-            HintText("Für belastbare Vergleiche braucht jede Phase mehrere Zyklen.")
-        }
+        if (tab == "cycle" && all && result.compare.size >= 2) MedicationCompareCard(result.compare)
 
         val trendData = result.trends.size >= 2 && (
             (showMind && result.trends.any { (it.unrestCount ?: 0) > 0 || it.gad != null }) ||
@@ -639,30 +768,29 @@ fun AnalysisScreen(data: AppData, nav: NavController) {
         if (tab == "overview" && trendData) SectionCard(title = "Verläufe pro Kalenderwoche", icon = Icons.Rounded.ShowChart) {
             val labels = result.trends.map { it.label }
             val showSleep = Category.BODY in categories
+            HintText("Punkt oder Säule antippen für den genauen Wert. Lücken = Wochen ohne Einträge.")
+            if (showMind && result.trends.any { (it.unrestCount ?: 0) > 0 }) {
+                ColumnChart(
+                    result.trends.map { t -> t.unrestCount?.let { ColumnValue(it - (t.panicCount ?: 0), t.panicCount ?: 0) } }, labels, chartColors().unrest,
+                    title = "Unruhe-Episoden pro Woche", baseLabel = "Unruhe (Stufe 1–4)", topLabel = "Panikattacke",
+                    unit = { if (it == 1) "1 Episode" else "$it Episoden" },
+                )
+            }
+            if (showMind && result.trends.count { it.meanUnrestLevel != null } >= 2) {
+                LineChart(result.trends.map { it.meanUnrestLevel }, labels, 1.0, 5.0, chartColors().unrest, title = "Mittlere Unruhe-Stufe (1–5)")
+            }
             if (showSleep && result.trends.any { it.meanSleep != null }) {
-                Text("Schlafqualität (1–5)", style = MaterialTheme.typography.labelLarge)
-                LineChart(result.trends.map { it.meanSleep }, labels, 1.0, 5.0, MaterialTheme.colorScheme.secondary)
+                LineChart(result.trends.map { it.meanSleep }, labels, 1.0, 5.0, MaterialTheme.colorScheme.secondary, title = "Schlafqualität (1–5)")
             }
             if (showSleep && result.trends.any { it.meanEnergy != null }) {
-                Text("Energie (1–5)", style = MaterialTheme.typography.labelLarge)
-                LineChart(result.trends.map { it.meanEnergy }, labels, 1.0, 5.0, MaterialTheme.colorScheme.tertiary)
-            }
-            if (showMind && result.trends.any { (it.unrestCount ?: 0) > 0 }) {
-            Text("Unruhe-Episoden pro Woche", style = MaterialTheme.typography.labelLarge)
-            LineChart(result.trends.map { it.unrestCount?.toDouble() }, labels, 0.0, (result.trends.maxOf { it.unrestCount ?: 0 }.coerceAtLeast(4)).toDouble(), MaterialTheme.colorScheme.tertiary)
-            }
-            if (showMind && result.trends.any { it.meanUnrestLevel != null }) {
-                Text("Mittlere Unruhe-Stufe (1–5)", style = MaterialTheme.typography.labelLarge)
-                LineChart(result.trends.map { it.meanUnrestLevel }, labels, 1.0, 5.0, unrestColor(3))
-            }
-            if (showMind && result.trends.any { (it.panicCount ?: 0) > 0 }) {
-            Text("Panikattacken pro Woche", style = MaterialTheme.typography.labelLarge)
-            LineChart(result.trends.map { it.panicCount?.toDouble() }, labels, 0.0, (result.trends.maxOf { it.panicCount ?: 0 }.coerceAtLeast(4)).toDouble(), MaterialTheme.colorScheme.error)
+                LineChart(result.trends.map { it.meanEnergy }, labels, 1.0, 5.0, MaterialTheme.colorScheme.tertiary, title = "Energie (1–5)")
             }
             if (showMind && result.trends.any { it.gad != null }) {
-                Text("GAD-7 (0–21)", style = MaterialTheme.typography.labelLarge)
-                LineChart(result.trends.map { it.gad }, labels, 0.0, 21.0, MaterialTheme.colorScheme.primary)
+                LineChart(result.trends.map { it.gad }, labels, 0.0, 21.0, MaterialTheme.colorScheme.primary, title = "GAD-7 (0–21)", format = { it.roundToInt().toString() }, connectGaps = true)
             }
         }
     }
 }
+
+/** So viele Erkenntnisse zeigt der Überblick, bevor „Alle anzeigen“ nötig ist. */
+private const val INSIGHTS_SHOWN = 5

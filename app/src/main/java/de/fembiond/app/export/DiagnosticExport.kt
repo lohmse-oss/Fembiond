@@ -4,17 +4,20 @@ import de.fembiond.app.BuildConfig
 import de.fembiond.app.data.AppData
 import de.fembiond.app.domain.AnalysisInput
 import de.fembiond.app.domain.Analytics
+import de.fembiond.app.domain.CompactJson
 import de.fembiond.app.domain.CycleEngine
+import de.fembiond.app.domain.ExportCoverage
+import de.fembiond.app.domain.ExportJson
+import de.fembiond.app.domain.Pms
 import de.fembiond.app.domain.ScaleTerms
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /**
@@ -24,21 +27,27 @@ import kotlin.math.roundToInt
  */
 object DiagnosticExport {
 
-    private val json = Json { prettyPrint = true }
+    const val SCHEMA = "fembiond-diagnose/2"
 
+    /** Enthält immer alle Daten – unabhängig vom Zeitraum, der auf der Export-Seite gewählt ist. */
     fun build(data: AppData, includeNotes: Boolean): String {
         val s = data.summary
-        val from = listOfNotNull(
-            data.periods.minOfOrNull { it.start }, data.occurrences.minOfOrNull { it.date }, data.episodes.minOfOrNull { it.date },
-        ).minOrNull() ?: data.today
-        val input = AnalysisInput(s, data.occurrences, data.episodes, data.medications, data.gad, from, data.today, events = data.events)
+        val recordDates = data.occurrences.map { it.date } + data.episodes.map { it.date }
+        val from = (recordDates + data.periods.map { it.start }).minOrNull() ?: data.today
+        // Bis zum letzten Eintrag, auch falls er (z. B. nach einer Zeitumstellung) nach „heute“ liegt
+        val to = maxOf(data.today, recordDates.maxOrNull() ?: data.today)
+        val input = AnalysisInput(s, data.occurrences, data.episodes, data.medications, data.gad, from, to, events = data.events)
         val result = Analytics.analyze(input)
+        val pms = Pms.analyze(s, data.occurrences, data.episodes, data.today, from, to)
+        val coverage = ExportCoverage.of(data.occurrences, data.episodes, data.periods.map { it.start }, data.intakes.map { it.second }, from, to)
         fun r1(v: Double) = (v * 100).roundToInt() / 100.0
 
         val doc = buildJsonObject {
-            put("schema", "fembiond-diagnose/1")
+            put("schema", SCHEMA)
             put("app_version", BuildConfig.VERSION_NAME)
             put("created", data.today.toString())
+            put("notes_included", includeNotes)
+            put("coverage", coverage.toJson())
             data.age?.let { put("age_years", it) }
             putJsonObject("settings") {
                 put("typical_cycle", data.settings.typicalCycle)
@@ -50,21 +59,18 @@ object DiagnosticExport {
             putJsonArray("input_periods") {
                 data.periods.sortedBy { it.start }.forEach { p ->
                     add(buildJsonObject {
-                        put("start", p.start.toString()); p.end?.let { put("end", it.toString()) }
+                        put("start", p.start.toString())
+                        // Fehlt das Ende, wurde es nicht eingetragen – die App rechnet dann mit der üblichen Periodenlänge
+                        put("end", p.end?.toString()?.let(::JsonPrimitive) ?: JsonNull); put("end_recorded", p.end != null)
                         put("approximate", p.approximate); put("backfilled", p.backfilled)
                     })
                 }
             }
-            putJsonArray("input_medications") {
-                data.medications.forEach { m ->
-                    add(buildJsonObject {
-                        put("name", m.name); put("form", m.form); put("dose", m.dose); put("schedule", m.schedule.name)
-                        m.cycleDayFrom?.let { put("cycle_day_from", it) }; m.cycleDayTo?.let { put("cycle_day_to", it) }
-                        put("start", m.start.toString()); m.end?.let { put("end", it.toString()) }
-                    })
-                }
-            }
-            put("input_intake_days", JsonArray(data.intakes.map { JsonPrimitive(it.second.toString()) }.sortedBy { it.content }))
+            put("input_medications", ExportJson.medications(data.medications, data.intakes, includeNotes))
+            put("medication_groups_used_in_analysis", ExportJson.medicationGroups(data.medications))
+            put("input_intake_days", JsonArray(data.intakes.sortedWith(compareBy({ it.second }, { it.first })).map { (id, day) ->
+                buildJsonObject { put("date", day.toString()); put("medication_id", id) }
+            }))
             putJsonArray("input_entries") {
                 data.entries.sortedBy { it.time }.forEach { e ->
                     add(buildJsonObject {
@@ -99,6 +105,7 @@ object DiagnosticExport {
                     add(buildJsonObject {
                         put("id", e.id); put("date", e.date.toString()); put("type", e.type); put("outcome", e.outcome.name)
                         if (includeNotes && e.title.isNotBlank()) put("title", e.title)
+                        if (includeNotes && e.note.isNotBlank()) put("note", e.note)
                     })
                 }
             }
@@ -107,7 +114,7 @@ object DiagnosticExport {
 
             // ---------- Berechnet ----------
             putJsonObject("computed") {
-                put("analysis_range", "$from bis ${data.today}")
+                put("analysis_range", "$from bis $to")
                 put("baseline_cycle_length", s.baselineLength)
                 put("baseline_variability_sd", r1(s.baselineVariability))
                 put("baseline_period_length", s.baselinePeriodLength)
@@ -125,8 +132,9 @@ object DiagnosticExport {
                     s.cycles.forEach { c ->
                         add(buildJsonObject {
                             put("index", c.index); put("start", c.start.toString())
-                            c.nextStart?.let { put("next_start", it.toString()) }
-                            c.length?.let { put("length", it) }; put("period_length_used", c.periodLength)
+                            put("next_start", c.nextStart?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                            put("length", c.length?.let(::JsonPrimitive) ?: JsonNull); put("ongoing", !c.isComplete)
+                            put("period_length_used", c.periodLength); put("period_length_estimated", c.periodEstimated)
                             put("medicated", c.medicated); c.deviation?.let { put("deviation", it.name) }
                         })
                     }
@@ -150,10 +158,14 @@ object DiagnosticExport {
                                 it.daysBeforeNext?.let { n -> put("days_before_next", n) }
                             }
                             window?.let { put("drsp_window", it) }
-                            data.episodes.filter { it.date == d }.maxOfOrNull { it.level }?.let { put("max_unrest_level", it) }
+                            val episodes = data.episodes.filter { it.date == d }
                             val terms = data.occurrences.filter { it.date == d && it.term != ScaleTerms.SLEEP_QUALITY && it.term != ScaleTerms.ENERGY }.map { it.term }.distinct()
+                            // Ein Tag kann nur eine Unruhe-Episode enthalten – dann ist `terms` leer und `has_daily_entry` false
+                            put("has_daily_entry", data.occurrences.any { it.date == d }); put("unrest_episodes", episodes.size)
+                            episodes.maxOfOrNull { it.level }?.let { put("max_unrest_level", it) }
                             put("terms", JsonArray(terms.map(::JsonPrimitive)))
                             data.occurrences.firstOrNull { it.date == d && it.term == ScaleTerms.SLEEP_QUALITY }?.intensity?.let { put("sleep", it) }
+                            data.occurrences.firstOrNull { it.date == d && it.term == ScaleTerms.ENERGY }?.intensity?.let { put("energy", it) }
                         })
                     }
                 }
@@ -190,20 +202,23 @@ object DiagnosticExport {
                     }
                 }
                 put("calm_days_tracked", result.calmDays)
-                putJsonArray("weekly_trends") {
-                    result.trends.forEach { w ->
-                        add(buildJsonObject {
-                            put("week", w.label); put("week_start", w.weekStart.toString()); put("tracked", w.tracked)
-                            w.unrestCount?.let { put("unrest_count", it) }; w.meanUnrestLevel?.let { put("mean_unrest_level", r1(it)) }
-                        })
-                    }
+                put("unrest_pattern_by_cycle_day", ExportJson.unrestPattern(result.unrestPattern))
+                put("medication_comparison", ExportJson.comparison(result.compare))
+                putJsonObject("pms_assessment") {
+                    put("cycles_assessable", pms.assessed); put("cycles_pms_typical", pms.typical); put("verdict", pms.verdict)
                 }
+                put("co_occurrence_same_day", ExportJson.pairs(result.coOccurrence))
+                put("follows_next_day", ExportJson.pairs(result.nextDay))
+                put("weekly_trends", ExportJson.weeklyTrends(result.trends))
                 put("insights", JsonArray(result.insights.map(::JsonPrimitive)))
             }
+            // Letzter Schlüssel der Datei: fehlt er, wurde die Datei beim Übertragen abgeschnitten
+            putJsonObject("end_of_export") {
+                put("complete", true)
+                put("entries", data.entries.size); put("unrest_episodes", data.episodes.size); put("periods", data.periods.size)
+                put("last_record", (recordDates.maxOrNull() ?: data.today).toString())
+            }
         }
-        return json.encodeToString(JsonObject.serializer(), doc)
+        return CompactJson.render(doc)
     }
-
-    @Suppress("unused")
-    private fun d(s: String) = LocalDate.parse(s)
 }

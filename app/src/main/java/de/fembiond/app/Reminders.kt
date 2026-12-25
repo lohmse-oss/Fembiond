@@ -96,8 +96,9 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     .putExtra(ProgesteroneActionReceiver.EXTRA_NOTIFICATION, nid),
                 android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
             )
+            val next = de.fembiond.app.domain.MedicationNames.nextCyclicPhase(data.medications, today)
             Reminders.notify(applicationContext, nid, "Zyklustag 14",
-                "Neue Behandlungsphase mit Progesteron beginnen (Zyklustag 14–25)?", Routes.HOME,
+                "Neue Behandlungsphase mit ${next.name} beginnen (${next.scheduleLabel()})?", Routes.HOME,
                 listOf(Reminders.Action("Ja, anlegen", yes)))
         }
         val risks = de.fembiond.app.domain.StressForecast.upcoming(data.summary, data.events, data.episodes, data.occurrences, today, 1)

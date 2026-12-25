@@ -174,6 +174,28 @@ interface FembiondDao {
     @Query("SELECT * FROM intakes")
     fun intakes(): Flow<List<IntakeEntity>>
 
+    /** Tage, die in der Zielphase schon als eingenommen abgehakt sind, behalten deren Eintrag. */
+    @Query("DELETE FROM intakes WHERE phaseId = :from AND day IN (SELECT day FROM intakes WHERE phaseId = :into AND taken = 1)")
+    suspend fun dropIntakesAlreadyTaken(from: Long, into: Long)
+
+    @Query("DELETE FROM intakes WHERE phaseId = :into AND day IN (SELECT day FROM intakes WHERE phaseId = :from)")
+    suspend fun dropIntakesReplaced(from: Long, into: Long)
+
+    @Query("UPDATE intakes SET phaseId = :into WHERE phaseId = :from")
+    suspend fun moveIntakes(from: Long, into: Long)
+
+    /** Führt doppelt angelegte Phasen zusammen: Einnahmen wandern zur verbleibenden Phase, die übrigen werden gelöscht. */
+    @Transaction
+    suspend fun mergeMedPhases(into: MedPhaseEntity, drop: List<Long>) {
+        upsertMedPhase(into)
+        drop.filter { it != into.id }.forEach { from ->
+            dropIntakesAlreadyTaken(from, into.id)
+            dropIntakesReplaced(from, into.id)
+            moveIntakes(from, into.id)
+            deleteMedPhase(from)
+        }
+    }
+
     @Upsert
     suspend fun upsertIntake(i: IntakeEntity)
 

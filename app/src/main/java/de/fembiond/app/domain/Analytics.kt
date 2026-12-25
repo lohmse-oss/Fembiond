@@ -141,7 +141,23 @@ data class PeriodCompare(
     val meanEnergy: Double?,
     val medianCycle: Double?,
     val topTerms: List<Pair<String, Double>>,
-)
+    /** Erfasste Tage ohne Unruhe – ohne sie lässt sich keine Häufigkeit pro 30 Tage angeben. */
+    val calmDays: Int = 0,
+    /** Zyklen mit Einträgen in diesem Abschnitt (abgeschlossen oder fast zu Ende). */
+    val cyclesWithData: Int = 0,
+    /** Tage mit Unruhe je Zyklus, soweit sie in diesen Abschnitt fallen. Ohne ruhige Tage ([dailyTracking] false) nur eine Untergrenze. */
+    val unrestDaysPerCycle: Double? = null,
+    /** Unterteilung einer Behandlung nach Dosis. */
+    val detail: Boolean = false,
+    /** Vergleichsbasis „Ohne Medikation“. */
+    val baseline: Boolean = false,
+) {
+    /**
+     * Wurden auch ruhige Tage erfasst? Wenn nicht (z. B. nur unruhige Tage aus Notizen nachgetragen), fehlen leichte
+     * Tage vermutlich – Häufigkeiten sind dann nicht mit täglich erfassten Abschnitten vergleichbar.
+     */
+    val dailyTracking: Boolean get() = calmDays >= Analytics.MIN_CALM_DAYS
+}
 
 /** Verlauf je Kalenderwoche (ISO, Montag–Sonntag). Wochen ohne Einträge haben null-Werte. */
 data class WeekTrend(
@@ -181,6 +197,8 @@ data class AnalysisResult(
     val compare: List<PeriodCompare>,
     val trends: List<WeekTrend>,
     val insights: List<String>,
+    /** Wiederkehrende Unruhe-Abschnitte im Zyklus, je Zyklus gezählt. */
+    val unrestPattern: UnrestPattern = UnrestPattern(0, 28, emptyList(), emptyList(), null),
 )
 
 object Analytics {
@@ -270,6 +288,7 @@ object Analytics {
             compare = compare,
             trends = trends,
             insights = emptyList(),
+            unrestPattern = UnrestPatterns.analyze(s, panics, dayWeight.keys, input.from, input.to),
         )
         return result.copy(insights = Insights.build(result, s))
     }
@@ -374,7 +393,8 @@ object Analytics {
             days.forEach { d -> val dw = dayWeight[d]!!; w += dw; sum += dw * (map[d]?.second ?: 0.0) }
             return if (w == 0.0) 0.0 else sum / w
         }
-        return terms.filter { it.key.second != Category.LIFE }.map { (key, map) ->
+        // Blutungen und „ausgeglichen“ sind keine Beschwerden – ein „stärker vor der Periode“ wäre irreführend
+        return terms.filter { it.key.second != Category.LIFE && it.key.first !in Classification.NOT_SYMPTOMS && it.key.first !in Lexicon.BLEEDING_TERMS }.map { (key, map) ->
             DrspResult(
                 key.first, key.second, mean(pre, map), mean(post, map), counted.size,
                 preDays = pre.size, postDays = post.size,
@@ -528,40 +548,69 @@ object Analytics {
         return out.sortedByDescending { it.rateWith - it.rateWithout }.take(10)
     }
 
+    /** Ab so vielen erfassten Tagen wird eine Häufigkeit pro 30 Tage angegeben. */
+    const val COMPARE_MIN_DAYS = 7
+
     private fun compare(
         input: AnalysisInput,
         dayWeight: Map<LocalDate, Double>,
         occ: List<TermOccurrence>,
         panics: List<Episode>,
     ): List<PeriodCompare> {
-        val relevant = input.medications.filter { m -> dayWeight.keys.any { m.activeOn(it) } }
-        if (relevant.isEmpty()) return emptyList()
-        val groups = mutableListOf<Pair<String, (LocalDate) -> Boolean>>()
-        groups += "Ohne Medikation" to { d -> input.medications.none { it.activeOn(d) } }
-        relevant.forEach { m -> groups += "${m.name} (${m.scheduleLabel()})" to { d -> m.activeOn(d) } }
-        return groups.map { (label, pred) ->
-            val days = dayWeight.keys.filter(pred)
+        // Gleiche Behandlung = eine Zeile, egal wie oft und unter welchem Namen sie eingetragen wurde
+        val relevant = MedicationNames.groups(input.medications).filter { g -> dayWeight.keys.any { g.activeOn(it) } }
+        val main = relevant.filter { !it.isDoseDetail }
+        if (main.isEmpty()) return emptyList()
+        val all = MedicationNames.groups(input.medications).filter { !it.isDoseDetail }
+        val s = input.summary
+        val unrestDays = panics.map { it.date }.toSet()
+        val today = input.to
+
+        class Group(val label: String, val detail: Boolean, val baseline: Boolean, val pred: (LocalDate) -> Boolean, val cycle: (Cycle) -> Boolean)
+
+        fun lastDay(c: Cycle) = c.nextStart?.minusDays(1) ?: today
+        fun overlaps(g: MedicationGroup, c: Cycle) = g.spans.any { sp -> !sp.start.isAfter(lastDay(c)) && (sp.end == null || !sp.end.isBefore(c.start)) }
+        val groups = mutableListOf<Group>()
+        groups += Group("Ohne Medikation", false, true, { d -> all.none { it.activeOn(d) } }, { c -> all.none { overlaps(it, c) } })
+        relevant.forEach { g -> groups += Group(g.label, g.isDoseDetail, false, { d -> g.activeOn(d) }, { c -> overlaps(g, c) }) }
+
+        return groups.map { g ->
+            val days = dayWeight.keys.filter(g.pred)
             val dset = days.toSet()
             val o = occ.filter { it.date in dset }
             val sleep = o.filter { it.term == ScaleTerms.SLEEP_QUALITY }.mapNotNull { it.intensity }
             val energy = o.filter { it.term == ScaleTerms.ENERGY }.mapNotNull { it.intensity }
             val eps = panics.filter { it.date in dset }
             val p = eps.count { it.isPanic }
-            val cyc = input.summary.cycles.filter { c -> c.isComplete && pred(c.start) }.map { it.length!! }
+            val calm = days.count { it !in unrestDays }
+            // Häufigkeit pro 30 Tage braucht auch ruhige Tage – sonst wären es rechnerisch „30 von 30“
+            val rateOk = days.size >= COMPARE_MIN_DAYS && calm >= MIN_CALM_DAYS
+            val cyc = s.cycles.filter { c -> c.isComplete && g.pred(c.start) }.map { it.length!! }
+            // Je Zyklus gezählt: Zyklen mit Einträgen, abgeschlossen oder fast zu Ende
+            val observed = s.cycles.filter { c ->
+                g.cycle(c) && !c.start.isAfter(input.to) && !lastDay(c).isBefore(input.from) &&
+                    (c.isComplete || daysBetween(c.start, today) + 1 >= s.baselineLength - 2) &&
+                    dayWeight.keys.any { c.contains(it) }
+            }
             val termRates = o.filter { it.term != ScaleTerms.SLEEP_QUALITY && it.term != ScaleTerms.ENERGY }
                 .groupBy { it.term }
                 .mapValues { (_, v) -> v.map { it.date }.toSet().size.toDouble() / maxOf(1, days.size) }
                 .entries.sortedByDescending { it.value }.take(6).map { it.key to it.value }
             PeriodCompare(
-                label = label,
+                label = g.label,
                 trackedDays = days.size,
-                unrestPer30 = if (days.size >= 7) eps.size * 30.0 / days.size else null,
+                unrestPer30 = if (rateOk) eps.size * 30.0 / days.size else null,
                 meanUnrestLevel = eps.takeIf { it.isNotEmpty() }?.map { it.level }?.average(),
-                panicPer30 = if (days.size >= 7) p * 30.0 / days.size else null,
+                panicPer30 = if (rateOk) p * 30.0 / days.size else null,
                 meanSleep = sleep.takeIf { it.isNotEmpty() }?.average(),
                 meanEnergy = energy.takeIf { it.isNotEmpty() }?.average(),
                 medianCycle = cyc.takeIf { it.isNotEmpty() }?.let { median(it) },
                 topTerms = termRates,
+                calmDays = calm,
+                cyclesWithData = observed.size,
+                unrestDaysPerCycle = observed.takeIf { it.isNotEmpty() }?.map { c -> unrestDays.count { c.contains(it) && it in dset } }?.average(),
+                detail = g.detail,
+                baseline = g.baseline,
             )
         }
     }
@@ -614,6 +663,8 @@ object Insights {
             if (t <= -0.8) out += "Die Zyklen werden tendenziell kürzer (etwa ${de1(t)} Tage pro Zyklus)."
         }
         if (s.straw == StrawStage.EARLY || s.straw == StrawStage.LATE) out += s.straw.description
+        shortCycles(r, s, out)
+        pattern(r, out)
 
         r.drsp.filter { it.significant }.take(3).forEach { d ->
             val change = d.changePercent
@@ -628,7 +679,7 @@ object Insights {
                 (if (it.panicCount > 0) ", davon ${it.panicCount} Panikattacke${if (it.panicCount == 1) "" else "n"}." else ".")
         }
         if (r.unrestTotal >= 5 && r.panicTotal > 0) {
-            out += "${r.panicTotal} von ${r.unrestTotal} Unruhe-Episoden (${(r.panicTotal * 100.0 / r.unrestTotal).roundToInt()} %) haben sich bis zur Panikattacke gesteigert."
+            out += "${r.panicTotal} von ${r.unrestTotal} Unruhe-Episoden (${(r.panicTotal * 100.0 / r.unrestTotal).roundToInt()} %) ${if (r.panicTotal == 1) "hat" else "haben"} sich bis zur Panikattacke gesteigert."
         }
         val ant = r.anticipation.filter { it.events >= 3 && it.meanMaxLevel != null }
         if (ant.isNotEmpty()) {
@@ -651,24 +702,66 @@ object Insights {
         r.events.firstOrNull()?.let {
             out += "An Tagen mit bzw. nach „${it.event}“ trat „${it.target}“ in ${(it.rateWith * 100).roundToInt()} % der Fälle auf, sonst in ${(it.rateWithout * 100).roundToInt()} %."
         }
-        r.nextDay.firstOrNull()?.let {
+        // Erst ab vier Beobachtungen nennen – drei können leicht Zufall sein
+        r.nextDay.firstOrNull { it.days >= NEXT_DAY_MIN && it.a !in Classification.NOT_SYMPTOMS && it.b !in Classification.NOT_SYMPTOMS }?.let {
             out += "Auf „${it.a}“ folgt am nächsten Tag häufig „${it.b}“ (${it.days.roundToInt()}-mal beobachtet)."
         }
         if (r.compare.size >= 2) {
             val base = r.compare.first()
-            r.compare.drop(1).forEach { c ->
-                if (c.trackedDays < 14 || base.trackedDays < 14) {
-                    out += "Für einen Vergleich „${c.label}“ gegenüber der Zeit ohne Medikation braucht es noch mehr Einträge."
-                } else {
-                    val parts = mutableListOf<String>()
-                    if (base.unrestPer30 != null && c.unrestPer30 != null) parts += "Unruhe-Episoden pro 30 Tage ${de1(base.unrestPer30)} → ${de1(c.unrestPer30)}"
-                    if (base.meanUnrestLevel != null && c.meanUnrestLevel != null) parts += "Ø Stufe ${de1(base.meanUnrestLevel)} → ${de1(c.meanUnrestLevel)}"
-                    if (base.panicPer30 != null && c.panicPer30 != null) parts += "Panikattacken pro 30 Tage ${de1(base.panicPer30)} → ${de1(c.panicPer30)}"
-                    if (base.meanSleep != null && c.meanSleep != null) parts += "Schlafqualität ${de1(base.meanSleep)} → ${de1(c.meanSleep)}"
-                    if (parts.isNotEmpty()) out += "Vergleich ohne Medikation → ${c.label}: ${parts.joinToString(", ")}."
+            r.compare.drop(1).filter { !it.detail }.forEach { c ->
+                val parts = mutableListOf<String>()
+                // Häufigkeiten nur vergleichen, wenn beide Abschnitte gleich erfasst wurden (jeweils auch ruhige Tage)
+                val comparable = base.dailyTracking && c.dailyTracking
+                if (comparable && base.unrestDaysPerCycle != null && c.unrestDaysPerCycle != null && base.cyclesWithData >= 2 && c.cyclesWithData >= 1) {
+                    parts += "Tage mit Unruhe je Zyklus ${de1(base.unrestDaysPerCycle)} → ${de1(c.unrestDaysPerCycle)} (${base.cyclesWithData} bzw. ${c.cyclesWithData} ${if (c.cyclesWithData == 1) "Zyklus" else "Zyklen"})"
+                }
+                if (comparable && c.trackedDays >= 14 && base.trackedDays >= 14) {
+                    if (base.unrestPer30 != null && c.unrestPer30 != null) parts += "Unruhe-Episoden pro 30 erfasste Tage ${de1(base.unrestPer30)} → ${de1(c.unrestPer30)}"
+                    if (base.panicPer30 != null && c.panicPer30 != null) parts += "Panikattacken pro 30 erfasste Tage ${de1(base.panicPer30)} → ${de1(c.panicPer30)}"
+                }
+                val enough = c.trackedDays >= 14 && base.trackedDays >= 14
+                if (enough && base.meanUnrestLevel != null && c.meanUnrestLevel != null) parts += "Ø Stufe ${de1(base.meanUnrestLevel)} → ${de1(c.meanUnrestLevel)}"
+                if (enough && base.meanSleep != null && c.meanSleep != null) parts += "Schlafqualität ${de1(base.meanSleep)} → ${de1(c.meanSleep)}"
+                out += when {
+                    !enough -> "Für einen Vergleich „${c.label}“ gegenüber der Zeit ohne Medikation braucht es noch mehr Einträge."
+                    !comparable -> {
+                        val which = if (!base.dailyTracking) "ohne Medikation" else "unter „${c.label}“"
+                        "Vergleich ohne Medikation → ${c.label}: Für die Zeit $which sind fast nur Tage mit Unruhe erfasst (z. B. nachgetragen), sonst auch ruhige Tage. " +
+                            "Wie häufig Unruhe war, lässt sich deshalb nicht fair vergleichen" + (if (parts.isEmpty()) "." else " – nur die Stärke: ${parts.joinToString(", ")}.")
+                    }
+                    parts.isEmpty() -> "Für einen Vergleich „${c.label}“ gegenüber der Zeit ohne Medikation braucht es noch mehr Einträge."
+                    else -> "Vergleich ohne Medikation → ${c.label}: ${parts.joinToString(", ")}." +
+                        (if (c.cyclesWithData < 3) " Noch wenige Zyklen – eher eine Tendenz als ein Ergebnis." else "")
                 }
             }
         }
         return out
     }
+
+    /** Wiederkehrende Unruhe-Abschnitte im Zyklus (je Zyklus gezählt). */
+    private fun pattern(r: AnalysisResult, out: MutableList<String>) {
+        val p = r.unrestPattern
+        p.windows.take(2).forEach { w ->
+            val before = w.daysBeforePeriod?.takeIf { w.premenstrual }?.let { " – meist etwa $it Tag${if (it == 1) "" else "e"} vor der Periode" }.orEmpty()
+            out += "Wiederkehrendes Muster: In ${w.cycles} von ${w.of} Zyklen mit Einträgen trat Unruhe an ${w.dayLabel} auf$before (Ø höchste Stufe ${de1(w.meanMaxLevel)})."
+        }
+        val pre = p.premenstrual
+        if (pre != null && pre.of >= UnrestPatterns.MIN_CYCLES && pre.share >= 0.5 && p.windows.none { it.premenstrual }) {
+            out += "In ${pre.cycles} von ${pre.of} Zyklen mit Einträgen trat Unruhe in den letzten ${UnrestPatterns.PRE_DAYS} Tagen vor der Periode auf."
+        }
+    }
+
+    /** Viele kurze Zyklen sind ein Befund, den die Einstufung nach Sprüngen (STRAW) nicht erfasst. */
+    private fun shortCycles(r: AnalysisResult, s: CycleSummary, out: MutableList<String>) {
+        val natural = s.cycles.filter { it.isComplete && !it.medicated && !it.approximate }.map { it.length!! }
+        val short = natural.count { it < SHORT_CYCLE_DAYS }
+        if (natural.size >= 6 && short * 2 > natural.size && s.straw != StrawStage.EARLY && s.straw != StrawStage.LATE) {
+            out += "$short von ${natural.size} Zyklen ohne Medikation waren kürzer als $SHORT_CYCLE_DAYS Tage. Verkürzte Zyklen können viele Ursachen haben und kommen auch " +
+                "in den Jahren vor der Perimenopause häufiger vor – ein guter Punkt für das Arztgespräch."
+        }
+    }
+
+    const val SHORT_CYCLE_DAYS = 25
+    const val NEXT_DAY_MIN = 4
 }
+

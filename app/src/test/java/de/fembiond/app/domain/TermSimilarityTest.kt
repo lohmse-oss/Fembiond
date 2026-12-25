@@ -11,6 +11,8 @@ class TermSimilarityTest {
     @Test fun compound() = assertNotNull(TermSimilarity.compare("Schmerzen im Bein", "Beinschmerzen"))
     @Test fun typo() = assertNotNull(TermSimilarity.compare("Kopfschmrzen", "Kopfschmerzen"))
     @Test fun differentPain() = assertNull(TermSimilarity.compare("Kopfschmerzen", "Rückenschmerzen"))
+    @Test fun differentCompoundIsNoTypo() = assertNull(TermSimilarity.compare("Beckenschmerzen", "Rückenschmerzen"))
+    @Test fun typoInCompound() = assertNotNull(TermSimilarity.compare("Bekenschmerzen", "Beckenschmerzen"))
     @Test fun bleedingLevels() = assertNull(TermSimilarity.compare("Blutung stark", "Blutung sehr stark"))
     @Test fun unrelated() = assertNull(TermSimilarity.compare("müde", "gereizt"))
 

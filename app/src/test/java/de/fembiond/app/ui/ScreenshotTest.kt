@@ -93,6 +93,21 @@ class ScreenshotTest {
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
         ) { de.fembiond.app.ui.screens.ClassificationCards(r, de.fembiond.app.domain.Category.entries.toSet()) }
     }
+    /** Karten aus den Reitern „Unruhe“ und „Zyklus“: Muster je Zyklustag, Ereignisse, Medikationsvergleich. */
+    @Config(qualifiers = "w412dp-h2040dp-xxhdpi")
+    @Test fun analysisCards() = shot("22_auswertung_muster") {
+        val from = data.periods.minOf { p -> p.start }
+        val r = de.fembiond.app.domain.Analytics.analyze(de.fembiond.app.domain.AnalysisInput(
+            data.summary, data.occurrences, data.episodes, data.medications, data.gad, from, data.today, events = data.events))
+        androidx.compose.foundation.layout.Column(
+            androidx.compose.ui.Modifier.padding(16.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+        ) {
+            de.fembiond.app.ui.screens.UnrestPatternCard(r.unrestPattern)
+            de.fembiond.app.ui.screens.MedicationCompareCard(r.compare)
+            SectionCard(title = "Unruhe rund um Ereignisse") { de.fembiond.app.ui.screens.AnticipationChart(r.anticipation) }
+        }
+    }
     @Config(qualifiers = "w412dp-h3000dp-xxhdpi")
     @Test fun terms() = shot("21_begriffe") { de.fembiond.app.ui.screens.TermsScreen(it, data, rememberNavController()) }
     @Test fun more() = shot("09_mehr") { MoreScreen(data, rememberNavController()) }
@@ -116,6 +131,18 @@ class ScreenshotTest {
     @Test fun calendar() = shot("04_kalender") { CalendarScreen(data, rememberNavController()) }
     @Test fun day() = shot("05_tag") { DayScreen(it, data, rememberNavController(), data.today) }
     @Test fun meds() = shot("07_medikation") { MedicationScreen(it, data, rememberNavController()) }
+
+    /** Dieselbe Behandlung dreimal unterschiedlich eingetragen – die App fasst zusammen und bietet das Zusammenführen an. */
+    @Config(qualifiers = "w412dp-h2000dp-xxhdpi")
+    @Test fun medsDuplicate() = shot("07_medikation_zusammenfuehren") {
+        val m = data.medications[0]
+        val meds = listOf(
+            m.copy(id = 1, name = "FAMENITA® l", end = data.today.minusDays(40)),
+            m.copy(id = 2, name = "Progesteron", start = data.today.minusDays(12), end = data.today.minusDays(1)),
+            m.copy(id = 3, name = "Famenita", start = data.today, end = null),
+        )
+        MedicationScreen(it, data.copy(medications = meds), rememberNavController())
+    }
 
     @Config(qualifiers = "w412dp-h7600dp-xxhdpi")
     @Test fun analysis() = shot("06_auswertung") { AnalysisScreen(data, rememberNavController()) }

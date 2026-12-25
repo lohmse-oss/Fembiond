@@ -24,8 +24,8 @@ object Lexicon {
         "Haarausfall", "Gewichtszunahme", "Tinnitus", "Kribbeln / Missempfindungen", "trockene Augen",
     )
 
-    private fun e(label: String, cat: Category, vararg syn: String, valence: Valence? = null) =
-        LexEntry(label, cat, syn.toList(), valence)
+    private fun e(label: String, cat: Category, vararg syn: String, valence: Valence? = null, suggested: Boolean = true) =
+        LexEntry(label, cat, syn.toList(), valence, suggested)
 
     val entries: List<LexEntry> = listOf(
         // Psyche
@@ -63,6 +63,17 @@ object Lexicon {
         e("Verdauungsprobleme", Category.BODY, "durchfall", "verstopfung", "bauchschmerzen", "bauchweh"),
         e("Wassereinlagerungen", Category.BODY, "wasser eingelagert", "geschwollene beine", "geschwollen"),
         e("Schwindel", Category.BODY, "schwindelig", "schwummrig", "benommen"),
+        // Werden beim Tippen erkannt, stehen aber nicht als Startvorschlag in der Liste
+        e("Appetitlosigkeit", Category.BODY, "appetitlos", "kein appetit", "keinen appetit", "kein hunger", "keinen hunger", suggested = false),
+        e("Kälteschauer", Category.BODY, "schüttelfrost", "frieren", "gefroren", "mir ist kalt", "fröstelig", suggested = false),
+        e("zittrig", Category.BODY, "zittern", "zitterig", "innerliches zittern", "tremor", suggested = false),
+        e("Kreislaufprobleme", Category.BODY, "kreislauf", "kreislaufschwäche", "schwarz vor augen", "kreislauf im keller", suggested = false),
+        e("Nackenverspannung", Category.BODY, "nacken verspannt", "verspannter nacken", "nackenschmerzen", "schulterschmerzen", suggested = false),
+        e("Beckenschmerzen", Category.BODY, "schmerzen im becken", "ziehen im becken", "druck im becken", suggested = false),
+        e("Mittelschmerz", Category.BODY, "eisprungschmerz", "ovulationsschmerz", "ziehen beim eisprung", suggested = false),
+        e("Ohrenschmerzen", Category.BODY, "ohrenweh", "ohrendruck", "druck auf den ohren", suggested = false),
+        e("Beinschmerzen", Category.BODY, "schmerzen in den beinen", "schwere beine", "beine tun weh", suggested = false),
+        e("unruhige Beine", Category.BODY, "restless legs", "zappelige beine", "beine kribbeln", suggested = false),
 
         // Körper: häufig in der Perimenopause
         e("Hitzewallung", Category.BODY, "hitzewallungen", "wallungen", "hitzewelle", "hitzeschub", "fliegende hitze"),
@@ -116,11 +127,17 @@ object Lexicon {
         e("Arzttermin", Category.LIFE, "beim arzt", "arzt", "frauenarzt", "gynäkologin", "gynäkologe", "termin beim arzt"),
         e("Termin", Category.LIFE, "termine", "wichtiger termin", "prüfung", "präsentation", "vorstellungsgespräch"),
         e("Belastung", Category.LIFE, "stress", "stressig", "belastend", "ärger", "sorgen gemacht", valence = Valence.BURDEN),
+        e("Besuch", Category.LIFE, "besuch bekommen", "besuch da", "gäste", "übernachtungsbesuch", suggested = false),
         e("schönes Erlebnis", Category.LIFE, "schöner tag", "toller tag", "schön gewesen", valence = Valence.POSITIVE),
 
         // Medikation / Nebenwirkungen
         e("Schläfrigkeit", Category.MEDICATION_EFFECT, "benommen nach tablette", "schläfrig nach einnahme"),
         e("Stimmungsveränderung", Category.MEDICATION_EFFECT, "stimmung verändert"),
+        e("Einnahme vergessen", Category.MEDICATION_EFFECT, "tablette vergessen", "kapsel vergessen", "vergessen einzunehmen", "nicht eingenommen"),
+        e("Einnahme verspätet", Category.MEDICATION_EFFECT, "zu spät eingenommen", "spät eingenommen", "verspätet eingenommen", "nach mitternacht eingenommen"),
+        e("Dosis geändert", Category.MEDICATION_EFFECT, "dosis erhöht", "dosis reduziert", "höhere dosis", "niedrigere dosis", "dosis angepasst"),
+        e("Nebenwirkung", Category.MEDICATION_EFFECT, "nebenwirkungen"),
+        e("gut vertragen", Category.MEDICATION_EFFECT, "gut verträglich", "keine nebenwirkungen"),
 
         // Unruhe: körperliche Anzeichen
         e("Herzklopfen", Category.PANIC_SYMPTOM),

@@ -105,14 +105,20 @@ class PdfReport(private val input: AnalysisInput, private val r: AnalysisResult,
 
         if (input.medications.isNotEmpty()) {
             heading("Medikation")
-            input.medications.forEach { m ->
-                text("• ${m.displayName()} – ${m.scheduleLabel()}, ${m.start.format(fmt)} bis ${m.end?.format(fmt) ?: "laufend"}" + (m.reviewDate?.let { ", Neubefund ${it.format(fmt)}" } ?: ""))
+            // Gleiche Behandlung nur einmal nennen, darunter die einzelnen Abschnitte
+            de.fembiond.app.domain.MedicationNames.groups(input.medications).filter { !it.isDoseDetail }.forEach { g ->
+                text("• ${g.label}")
+                g.phases.sortedBy { it.start }.forEach { m ->
+                    text(listOf(m.form, de.fembiond.app.domain.MedicationNames.dose(m)).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { m.scheduleLabel() } +
+                        ": ${m.start.format(fmt)} bis ${m.end?.format(fmt) ?: "laufend"}" + (m.reviewDate?.let { ", Neubefund ${it.format(fmt)}" } ?: ""), small, indent = 10f)
+                }
             }
             if (r.compare.size >= 2) {
                 y += 4f
                 r.compare.forEach { cmp ->
                     text("${cmp.label}: " + listOfNotNull(
                         "${cmp.trackedDays} Tage",
+                        cmp.unrestDaysPerCycle?.let { "${de1(it)} Tage mit Unruhe je Zyklus (${cmp.cyclesWithData} ${if (cmp.cyclesWithData == 1) "Zyklus" else "Zyklen"})" },
                         cmp.unrestPer30?.let { "Unruhe ${de1(it)}/30 Tage" },
                         cmp.meanUnrestLevel?.let { "Ø Stufe ${de1(it)}" },
                         cmp.panicPer30?.let { "Panik ${de1(it)}/30 Tage" },

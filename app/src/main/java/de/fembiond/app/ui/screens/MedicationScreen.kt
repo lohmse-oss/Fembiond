@@ -12,6 +12,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Medication
+import androidx.compose.material.icons.rounded.MergeType
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -32,6 +34,7 @@ import androidx.navigation.NavController
 import de.fembiond.app.data.AppData
 import de.fembiond.app.domain.CycleEngine
 import de.fembiond.app.domain.DateInput
+import de.fembiond.app.domain.MedicationNames
 import de.fembiond.app.domain.MedicationPhase
 import de.fembiond.app.domain.ScheduleType
 import de.fembiond.app.ui.AppViewModel
@@ -61,26 +64,54 @@ fun MedicationScreen(vm: AppViewModel, data: AppData, nav: NavController) {
     var editing by remember { mutableStateOf<MedicationPhase?>(null) }
     var replacing by remember { mutableStateOf<MedicationPhase?>(null) }
     val today = data.today
+    val groups = remember(data.medications) { MedicationNames.groups(data.medications).filter { !it.isDoseDetail } }
+    val duplicates = remember(data.medications) { MedicationNames.duplicateClusters(data.medications) }
+    val invalid = remember(data.medications) { MedicationNames.invalid(data.medications) }
+    val knownNames = remember(data.medications) { data.medications.sortedByDescending { it.start }.map { MedicationNames.clean(it.name) }.filter { it.isNotBlank() }.distinct() }
+    fun period(m: MedicationPhase) = if (m.end == null) "seit ${m.start.short()}" else "${m.start.short()} – ${m.end.short()}"
 
     Screen(title = "Medikation", nav = nav, actions = { androidx.compose.material3.IconButton(onClick = { nav.navigate(de.fembiond.app.Routes.guide("meds")) }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.HelpOutline, "Hilfe") } }) {
-        HintText("Jede Behandlungsphase hat Start und optional Ende. Ändert sich Dosis, Form oder Schema, beginnt eine neue Phase – die alte bleibt für Vorher/Nachher-Vergleiche erhalten.")
+        HintText("Jede Behandlungsphase hat Start und optional Ende. Tippfehler, Name oder Datum lassen sich jederzeit rückwirkend korrigieren. Nur wenn sich Dosis, Form oder Schema wirklich ändern, beginnt eine neue Phase.")
         Button(onClick = {
             editing = MedicationPhase(name = "", form = "oral", dose = "", schedule = ScheduleType.CYCLIC, cycleDayFrom = 14, cycleDayTo = 25, start = today)
         }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Neue Behandlungsphase") }
 
+        duplicates.forEach { cluster ->
+            val merged = MedicationNames.merged(cluster)
+            SectionCard(title = "Doppelt eingetragen?", icon = Icons.Rounded.MergeType, container = MaterialTheme.colorScheme.tertiaryContainer) {
+                Text("Diese Phasen beschreiben dieselbe Behandlung und schließen direkt aneinander an:")
+                cluster.forEach { HintText("„${it.name}“ · ${period(it)}") }
+                HintText("Zusammengeführt: „${merged.displayName()}“, ${period(merged)}. Abgehakte Einnahmen bleiben erhalten.")
+                Button(onClick = { vm.run { mergeMedications(cluster) } }) { Text("Zusammenführen") }
+            }
+        }
+        invalid.forEach { m ->
+            SectionCard(title = "Phase ohne Zeitraum", icon = Icons.Rounded.Warning, container = MaterialTheme.colorScheme.errorContainer) {
+                Text("„${m.name}“ endet (${m.end?.short()}) vor dem Start (${m.start.short()}) und wird deshalb nirgends berücksichtigt.")
+                ChipFlow {
+                    OutlinedButton(onClick = { editing = m }) { Text("Korrigieren") }
+                    OutlinedButton(onClick = { vm.run { deleteMedication(m.id) } }) { Text("Löschen") }
+                }
+            }
+        }
+
         data.medications.sortedByDescending { it.start }.forEach { m ->
             val active = m.activeOn(today)
             val (taken, due) = adherence(m, data)
+            val group = groups.firstOrNull { g -> g.phases.any { it.id == m.id } }
             SectionCard(title = m.displayName(), icon = Icons.Rounded.Medication, container = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
                 Text("Schema: ${m.scheduleLabel()}")
                 HintText(if (m.end == null) "seit ${m.start.short()} (laufend)" else "${m.start.short()} – ${m.end.short()}")
+                if (group != null && (group.phases.size > 1 || !group.shortLabel.equals(MedicationNames.clean(m.name), ignoreCase = true))) {
+                    HintText("In der Auswertung: ${group.shortLabel}" + if (group.phases.size > 1) " (${group.phases.size} Phasen zusammengefasst)" else "")
+                }
                 if (due > 0) HintText("Einnahme: $taken von $due fälligen Tagen abgehakt")
                 m.reviewDate?.let { HintText("Neubefund/Arzttermin: ${it.short()}") }
                 if (m.note.isNotBlank()) HintText(m.note)
                 ChipFlow {
-                    OutlinedButton(onClick = { editing = m }) { Text("Bearbeiten") }
+                    OutlinedButton(onClick = { editing = m }) { Text("Korrigieren") }
                     if (active) {
-                        OutlinedButton(onClick = { replacing = m }) { Text("Ändern") }
+                        OutlinedButton(onClick = { replacing = m }) { Text("Neue Dosis / neues Schema") }
                         OutlinedButton(onClick = { vm.run { saveMedication(m.copy(end = today)) } }) { Text("Beenden") }
                     }
                 }
@@ -90,18 +121,28 @@ fun MedicationScreen(vm: AppViewModel, data: AppData, nav: NavController) {
     }
 
     editing?.let { m ->
-        MedicationDialog(m, title = if (m.id == 0L) "Neue Behandlungsphase" else "Bearbeiten", today = today,
+        MedicationDialog(m, title = if (m.id == 0L) "Neue Behandlungsphase" else "Korrigieren", today = today, knownNames = knownNames,
+            hint = if (m.id == 0L) null else "Änderungen gelten rückwirkend für die ganze Phase – es entsteht kein neuer Eintrag.",
             onDismiss = { editing = null },
             onDelete = if (m.id != 0L) ({ vm.run { deleteMedication(m.id) }; editing = null }) else null,
             onSave = { vm.run { saveMedication(it) }; editing = null })
     }
     replacing?.let { old ->
-        MedicationDialog(old.copy(id = 0, start = today, end = null), title = "Neue Phase ab heute", today = today,
+        MedicationDialog(old.copy(id = 0, start = today, end = null), title = "Neue Dosis / neues Schema", today = today, knownNames = knownNames,
+            hint = "Ab dem Startdatum gilt die neue Angabe, die bisherige Phase endet am Tag davor. Nur ein Tippfehler oder ein anderer Name? Dann „Abbrechen“ und „Korrigieren“ wählen.",
             onDismiss = { replacing = null }, onDelete = null,
             onSave = { new ->
                 vm.run {
-                    saveMedication(old.copy(end = new.start.minusDays(1)))
-                    saveMedication(new)
+                    when {
+                        // Nur Name oder Notiz geändert: dieselbe Behandlung – rückwirkend korrigieren statt doppelt anlegen
+                        MedicationNames.sameTreatment(old, new) -> saveMedication(new.copy(id = old.id, start = old.start))
+                        // Neue Angabe gilt schon ab dem Beginn der alten Phase: ersetzen
+                        !new.start.isAfter(old.start) -> saveMedication(new.copy(id = old.id))
+                        else -> {
+                            saveMedication(old.copy(end = new.start.minusDays(1)))
+                            saveMedication(new)
+                        }
+                    }
                 }
                 replacing = null
             })
@@ -113,6 +154,8 @@ private fun MedicationDialog(
     initial: MedicationPhase,
     title: String,
     today: java.time.LocalDate,
+    knownNames: List<String>,
+    hint: String?,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (MedicationPhase) -> Unit,
@@ -130,15 +173,34 @@ private fun MedicationDialog(
     val startDate = DateInput.parseRange(start, today.plusYears(1))?.first
     val endDate = end.takeIf { it.isNotBlank() }?.let { DateInput.parseRange(it, today.plusYears(1))?.first }
     val reviewDate = review.takeIf { it.isNotBlank() }?.let { DateInput.parseRange(it, today.plusYears(1))?.first }
+    val endInvalid = end.isNotBlank() && (endDate == null || (startDate != null && endDate.isBefore(startDate)))
+    val parsed = remember(name) { MedicationNames.parse(name) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Wirkstoff / Präparat") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (hint != null) HintText(hint)
+                OutlinedTextField(name, { name = it }, label = { Text("Wirkstoff / Präparat") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    supportingText = {
+                        Text(when {
+                            name.isBlank() -> "z. B. „Progesteron“ oder der Name des Präparats"
+                            parsed.substance != null && parsed.brand != null -> "Erkannt: ${parsed.substance}, Präparat ${parsed.brand}"
+                            parsed.substance != null -> "Erkannt: ${parsed.substance}"
+                            else -> "Schreibweise egal – Leerzeichen, Striche und ® werden vereinheitlicht."
+                        })
+                    })
+                val others = knownNames.filter { !it.equals(MedicationNames.clean(name), ignoreCase = true) }.take(4)
+                if (others.isNotEmpty()) {
+                    HintText("Schon eingetragen – antippen, um denselben Namen zu verwenden:")
+                    ChipFlow { others.forEach { n -> FilterChip(false, { name = n }, { Text(n) }) } }
+                }
+                OutlinedTextField(start, { start = it }, label = { Text("Start (TT.MM.JJJJ)") }, isError = startDate == null, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(end, { end = it }, label = { Text("Ende (optional)") }, isError = endInvalid, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    supportingText = if (endInvalid) ({ Text(if (endDate == null) "Datum nicht erkannt" else "Das Ende liegt vor dem Start") }) else null)
                 ChipFlow { listOf("oral", "vaginal", "Creme/Gel", "Pflaster", "andere").forEach { f -> FilterChip(form == f, { form = f }, { Text(f) }) } }
-                OutlinedTextField(dose, { dose = it }, label = { Text("Dosis (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(dose, { dose = it }, label = { Text("Dosis (optional), z. B. 200 mg") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ChipFlow {
                     FilterChip(schedule == ScheduleType.CYCLIC, { schedule = ScheduleType.CYCLIC }, { Text("zyklisch") })
                     FilterChip(schedule == ScheduleType.CONTINUOUS, { schedule = ScheduleType.CONTINUOUS }, { Text("durchgehend") })
@@ -148,15 +210,13 @@ private fun MedicationDialog(
                     Stepper("bis Zyklustag", to, from..60, "") { to = it }
                     HintText("${to - from + 1} Einnahmetage pro Zyklus")
                 }
-                OutlinedTextField(start, { start = it }, label = { Text("Start (TT.MM.JJJJ)") }, isError = startDate == null, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(end, { end = it }, label = { Text("Ende (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(review, { review = it }, label = { Text("Neubefund / Arzttermin (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(note, { note = it }, label = { Text("Notiz") }, modifier = Modifier.fillMaxWidth())
                 if (onDelete != null) TextButton(onClick = onDelete) { Text("Phase löschen", color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank() && startDate != null, onClick = {
+            TextButton(enabled = name.isNotBlank() && startDate != null && !endInvalid, onClick = {
                 onSave(
                     initial.copy(
                         name = name.trim(), form = form, dose = dose.trim(), schedule = schedule,

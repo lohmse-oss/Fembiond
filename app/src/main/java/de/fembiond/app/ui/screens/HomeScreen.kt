@@ -220,20 +220,12 @@ fun HomeScreen(vm: AppViewModel, data: AppData, nav: NavController) {
             if (current.cycleDay == 14 && data.progesteronePhaseMissing &&
                 data.settings.progesteroneAskDismissedCycleStart != current.cycleStart.toEpochDay()
             ) {
+                // Vorlage: die letzte zyklische Phase (Name, Dosis, Schema) – damit dieselbe Behandlung denselben Namen behält
+                val next = de.fembiond.app.domain.MedicationNames.nextCyclicPhase(data.medications, today)
                 SectionCard(title = "Zyklustag 14", icon = Icons.Rounded.Medication) {
-                    HintText("Möchtest du eine neue Behandlungsphase mit Progesteron beginnen (Zyklustag 14–25)?")
+                    HintText("Möchtest du eine neue Behandlungsphase mit ${next.displayName()} beginnen (${next.scheduleLabel()})?")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(onClick = {
-                            vm.run {
-                                saveMedication(
-                                    MedicationPhase(
-                                        name = "Progesteron", form = "oral", dose = "", schedule = ScheduleType.CYCLIC,
-                                        cycleDayFrom = 14, cycleDayTo = 25, start = today,
-                                        note = "12 Tage ab Zyklustag 14, danach Neubefund",
-                                    )
-                                )
-                            }
-                        }, modifier = Modifier.weight(1f)) { Text("Ja, anlegen") }
+                        Button(onClick = { vm.run { saveMedication(next) } }, modifier = Modifier.weight(1f)) { Text("Ja, anlegen") }
                         OutlinedButton(onClick = {
                             vm.run { updateSettings { it.copy(progesteroneAskDismissedCycleStart = current.cycleStart.toEpochDay()) } }
                         }, modifier = Modifier.weight(1f)) { Text("Nicht dieser Zyklus") }

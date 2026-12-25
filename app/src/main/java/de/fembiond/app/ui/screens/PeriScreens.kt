@@ -78,7 +78,8 @@ fun MrsScreen(vm: AppViewModel, data: AppData, nav: NavController) {
         }, modifier = Modifier.fillMaxWidth()) { Text("Speichern") }
         if (data.mrs.size >= 2) SectionCard(title = "Verlauf", icon = Icons.Rounded.Insights) {
             val l = data.mrs.sortedBy { it.date }.takeLast(12)
-            LineChart(l.map { it.total.toDouble() }, l.map { it.date.short() }, 0.0, 44.0, MaterialTheme.colorScheme.primary)
+            LineChart(l.map { it.total.toDouble() }, l.map { it.date.short() }, 0.0, 44.0, MaterialTheme.colorScheme.primary,
+                title = "Gesamtwert im Verlauf", format = { v -> "%.0f".format(v) })
             l.reversed().take(6).forEach { HintText("${it.date.short()}: ${it.total} (körperl. ${it.somatic}, psych. ${it.psychological}, urogen. ${it.urogenital})") }
         }
     }

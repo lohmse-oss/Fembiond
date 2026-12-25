@@ -2,9 +2,7 @@ package de.fembiond.app.domain
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -18,7 +16,7 @@ import kotlin.math.roundToInt
  */
 object AgentExport {
 
-    private val json = Json { prettyPrint = true }
+    const val SCHEMA = "fembiond-export/2"
 
     fun build(
         input: AnalysisInput,
@@ -30,10 +28,14 @@ object AgentExport {
         mrs: List<MrsRecord> = emptyList(),
     ): String {
         val s = input.summary
+        fun inRange(d: LocalDate) = !d.isBefore(input.from) && !d.isAfter(input.to)
+        val coverage = ExportCoverage.of(input.occurrences, input.episodes, s.cycles.map { it.start }, intakes.map { it.second }, input.from, input.to)
+        val episodesInRange = input.episodes.filter { inRange(it.date) }.sortedBy { it.time }
         val doc = buildJsonObject {
-            put("schema", "fembiond-export/1")
+            put("schema", SCHEMA)
             put("created", today.toString())
             putJsonObject("range") { put("from", input.from.toString()); put("to", input.to.toString()) }
+            put("coverage", coverage.toJson())
             age?.let { put("age_years", it) }
             putJsonObject("baseline") {
                 put("cycle_length_median_days", s.baselineLength)
@@ -66,20 +68,8 @@ object AgentExport {
                     })
                 }
             }
-            putJsonArray("medication_phases") {
-                input.medications.forEach { m ->
-                    add(buildJsonObject {
-                        put("name", m.name); put("form", m.form); put("dose", m.dose)
-                        put("schedule", m.schedule.name)
-                        m.cycleDayFrom?.let { put("cycle_day_from", it) }
-                        m.cycleDayTo?.let { put("cycle_day_to", it) }
-                        put("start", m.start.toString())
-                        m.end?.let { put("end", it.toString()) }
-                        m.reviewDate?.let { put("review_date", it.toString()) }
-                        put("intake_days_logged", intakes.count { it.first == m.id })
-                    })
-                }
-            }
+            put("medication_phases", ExportJson.medications(input.medications, intakes, includeNotes = true, inRange = ::inRange))
+            put("medication_groups_used_in_analysis", ExportJson.medicationGroups(input.medications))
             putJsonArray("daily_entries") {
                 input.occurrences.filter { !it.date.isBefore(input.from) && !it.date.isAfter(input.to) && it.category in input.categories }
                     .groupBy { it.date }.toSortedMap().forEach { (d, list) ->
@@ -101,7 +91,7 @@ object AgentExport {
                     }
             }
             putJsonArray("unrest_episodes") {
-                input.episodes.filter { !it.date.isBefore(input.from) && !it.date.isAfter(input.to) }.forEach { p ->
+                episodesInRange.forEach { p ->
                     val info = CycleEngine.dayInfo(s, p.date)
                     add(buildJsonObject {
                         put("datetime", p.time.toString())
@@ -154,14 +144,14 @@ object AgentExport {
                 }
             }
             putJsonArray("mrs_menopause_rating_scale") {
-                mrs.filter { !it.date.isBefore(input.from) }.forEach { m ->
+                mrs.filter { inRange(it.date) }.sortedBy { it.date }.forEach { m ->
                     add(buildJsonObject {
                         put("date", m.date.toString()); put("total_0_44", m.total)
                         put("somatic_0_16", m.somatic); put("psychological_0_16", m.psychological); put("urogenital_0_12", m.urogenital)
                     })
                 }
             }
-            putJsonArray("gad7") { input.gad.filter { !it.date.isBefore(input.from) }.forEach { add(buildJsonObject { put("date", it.date.toString()); put("score_0_21", it.score) }) } }
+            putJsonArray("gad7") { input.gad.filter { inRange(it.date) }.sortedBy { it.date }.forEach { add(buildJsonObject { put("date", it.date.toString()); put("score_0_21", it.score) }) } }
             putJsonObject("analysis") {
                 putJsonArray("premenstrual_vs_postmenstrual") {
                     result.drsp.take(15).forEach { d ->
@@ -209,19 +199,15 @@ object AgentExport {
                         add(buildJsonObject { put("event", e.event); put("target", e.target); put("rate_with", round1(e.rateWith)); put("rate_without", round1(e.rateWithout)) })
                     }
                 }
-                putJsonArray("medication_comparison") {
-                    result.compare.forEach { c ->
-                        add(buildJsonObject {
-                            put("group", c.label); put("tracked_days", c.trackedDays)
-                            c.unrestPer30?.let { put("unrest_episodes_per_30_days", round1(it)) }
-                            c.meanUnrestLevel?.let { put("mean_unrest_level", round1(it)) }
-                            c.panicPer30?.let { put("panic_per_30_days", round1(it)) }
-                            c.meanSleep?.let { put("mean_sleep_quality", round1(it)) }
-                            c.meanEnergy?.let { put("mean_energy", round1(it)) }
-                            c.medianCycle?.let { put("median_cycle_days", it) }
-                        })
-                    }
-                }
+                put("medication_comparison", ExportJson.comparison(result.compare))
+                put("unrest_pattern_by_cycle_day", ExportJson.unrestPattern(result.unrestPattern))
+                put("co_occurrence_same_day", ExportJson.pairs(result.coOccurrence))
+                put("follows_next_day", ExportJson.pairs(result.nextDay))
+                put("weekly_trends", ExportJson.weeklyTrends(result.trends))
+            }
+            // Letzter Schlüssel: fehlt er, wurde der Text beim Einfügen oder Übertragen abgeschnitten
+            putJsonObject("end_of_export") {
+                put("complete", true); put("days_with_any_record", coverage.recordedDays); put("unrest_episodes", coverage.episodes)
             }
         }
 
@@ -230,6 +216,14 @@ object AgentExport {
             appendLine()
             appendLine("Zeitraum: ${input.from} bis ${input.to}. " + (age?.let { "Alter: $it Jahre. " } ?: "") + "Erstellt am $today.")
             appendLine()
+            appendLine("## Vollständigkeit")
+            appendLine("- Enthalten: ${coverage.summary()}.")
+            appendLine("- Letzter Tageseintrag: ${coverage.lastEntry ?: "–"} · letzte Unruhe-Episode: ${coverage.lastEpisode ?: "–"} · letzte abgehakte Einnahme: ${coverage.lastIntake ?: "–"}.")
+            val gaps = coverage.lastWeek.filter { it.second.isEmpty() }.map { it.first }
+            if (gaps.isNotEmpty()) appendLine("- In den letzten 7 Tagen nichts erfasst am: ${gaps.joinToString()}. Das sind nicht erfasste Tage, keine Lücken im Export.")
+            if (coverage.outsideRange > 0) appendLine("- Nicht enthalten, weil außerhalb des Zeitraums: ${coverage.entryDaysTotal - coverage.entryDays} Tage mit Tageseinträgen und ${coverage.episodesTotal - coverage.episodes} Unruhe-Episoden.")
+            appendLine("- Der Export endet mit der Zeile „Ende des Exports“. Fehlt sie, wurde der Text abgeschnitten.")
+            appendLine()
             appendLine("## Kontext für die Auswertung")
             appendLine("- Selbst erfasste Daten einer Frau mit Fokus auf Zyklus, Perimenopause und Unruhezuständen.")
             appendLine("- Unruhe wird als Episode in Stufen erfasst: 1 leicht, 2 spürbar, 3 stark (körperliche Anzeichen), 4 sehr stark (kurz vor Panik), 5 Panikattacke. Unruhe tritt häufig vor anstehenden Ereignissen auf (Feiern, Essen gehen, Konzerte). Episoden können mit einem Ereignis verknüpft sein.")
@@ -237,6 +231,9 @@ object AgentExport {
             appendLine("- Zyklustag 1 = erster Tag der Periode. Phasen: MENSTRUATION, FOLLICULAR, OVULATION (geschätzt 14 Tage vor der nächsten Periode), LUTEAL.")
             appendLine("- Intensitäten auf einer Skala von 1 (leicht) bis 5 (sehr stark). `Schlafqualität` und `Energie` sind Skalenwerte 1–5 (5 = sehr gut).")
             appendLine("- `backfilled` = nachträglich aus Notizen erfasst (geringer gewichtet), `approximate` = Datum ungefähr.")
+            appendLine("- Nachgetragene Zeiträume enthalten oft nur die Tage mit Beschwerden. Häufigkeiten „pro erfasste Tage“ sind dort nicht aussagekräftig; `unrest_pattern_by_cycle_day` und `unrest_days_per_cycle` zählen deshalb je Zyklus.")
+            appendLine("- `medication_groups_used_in_analysis` fasst Phasen derselben Behandlung zusammen (gleicher Wirkstoff, auch wenn Wirkstoff- und Präparatname gemischt eingetragen wurden).")
+            appendLine("- `daily_entries` enthält nur Tage mit Tageseintrag; Tage, an denen nur eine Unruhe-Episode erfasst wurde, stehen in `unrest_episodes`.")
             appendLine("- Zyklen mit `medicated: true` lagen unter Medikation (z. B. zyklisches Progesteron mit Abbruchblutung) und sind nicht in der natürlichen Grundlinie enthalten.")
             appendLine("- STRAW+10: EARLY = wiederholt ≥ 7 Tage Unterschied zwischen aufeinanderfolgenden Zyklen; LATE = Blutungspause ≥ 60 Tage.")
             appendLine("- PMS-Einschätzung nach ACOG: ≥1 affektives und ≥1 körperliches Symptom in den 5 Tagen vor der Periode, die an Tag 4–10 abklingen, in 3 aufeinanderfolgenden Zyklen; PMDS-Hinweis bei ≥5 Symptomen inkl. Kernsymptom in ≥2 Zyklen.")
@@ -261,13 +258,12 @@ object AgentExport {
             appendLine()
             appendLine("## Daten (JSON)")
             appendLine("```json")
-            appendLine(json.encodeToString(JsonObject.serializer(), doc))
+            appendLine(CompactJson.render(doc))
             appendLine("```")
+            appendLine()
+            appendLine("— Ende des Exports: ${coverage.summary()}; letzter Eintrag am ${listOfNotNull(coverage.lastEntry, coverage.lastEpisode).maxOrNull() ?: "–"} —")
         }
     }
 
     private fun round1(v: Double) = (v * 10).roundToInt() / 10.0
-
-    @Suppress("unused")
-    private fun empty() = buildJsonArray { }
 }

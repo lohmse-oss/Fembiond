@@ -98,7 +98,9 @@ fun UnrestScreen(vm: AppViewModel, data: AppData, nav: NavController, preselectE
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                             val time = if (day != null && day != data.today) day.atTime(12, 0) else LocalDateTime.now().minusMinutes(ago.toLong())
-                            vm.run { saveEpisode(time, duration, l!!, symptoms.toList(), triggers.toList(), helped.toList(), note, eventId = eventId) }
+                            // Wie beim Tageseintrag: mehr als zwei Tage zurück gilt als nachgetragen (halbes Gewicht in Häufigkeiten)
+                            val backfilled = time.toLocalDate().isBefore(data.today.minusDays(2))
+                            vm.run { saveEpisode(time, duration, l!!, symptoms.toList(), triggers.toList(), helped.toList(), note, backfilled = backfilled, eventId = eventId) }
                             nav.popBackStack()
                         },
                         modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -114,7 +116,7 @@ fun UnrestScreen(vm: AppViewModel, data: AppData, nav: NavController, preselectE
             de.fembiond.app.ui.UnrestLevelPicker(level, { level = it })
             androidx.compose.material3.TextButton(onClick = {
                 val t = if (day != null && day != data.today) day.atTime(12, 0) else LocalDateTime.now()
-                vm.run { saveEntry(t, "", listOf(de.fembiond.app.data.Selection(CALM_TERM, Category.MIND)), "calm") }
+                vm.run { saveEntry(t, "", listOf(de.fembiond.app.data.Selection(CALM_TERM, Category.MIND)), "calm", backfilled = t.toLocalDate().isBefore(data.today.minusDays(2))) }
                 nav.popBackStack()
             }) { Text(if (day != null && day != data.today) "An diesem Tag keine Unruhe" else "Heute keine Unruhe – ruhigen Tag eintragen") }
         }
