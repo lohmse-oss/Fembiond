@@ -44,11 +44,11 @@ object LegacyCategories {
     entities = [
         PeriodEntity::class, TermEntity::class, SynonymEntity::class, EntryEntity::class, EntryTermEntity::class,
         PanicEntity::class, PanicTermEntity::class, MedPhaseEntity::class, IntakeEntity::class, GadEntity::class,
-        EventEntity::class, MrsEntity::class, ProfileEntity::class,
+        EventEntity::class, MrsEntity::class, ProfileEntity::class, CompleteRangeEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5, spec = Migration4To5::class)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5, spec = Migration4To5::class), AutoMigration(from = 5, to = 6)],
 )
 abstract class FembiondDatabase : RoomDatabase() {
     abstract fun dao(): FembiondDao

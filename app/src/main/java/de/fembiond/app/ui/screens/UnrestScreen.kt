@@ -61,7 +61,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 private val durations = listOf(10 to "< 15 Min.", 30 to "bis 1 Std.", 120 to "einige Std.", 480 to "fast den ganzen Tag")
-private val whenOptions = listOf(0 to "gerade eben", 60 to "vor 1 Std.", 180 to "vor 3 Std.", 720 to "heute früher")
+private val whenOptions = listOf(0 to "gerade eben", 60 to "vor 1 Std.", 180 to "vor 3 Std.")
 
 @Composable
 fun UnrestScreen(vm: AppViewModel, data: AppData, nav: NavController, preselectEvent: Long? = null, day: LocalDate? = null) {
@@ -70,6 +70,9 @@ fun UnrestScreen(vm: AppViewModel, data: AppData, nav: NavController, preselectE
     var level by rememberSaveable { mutableStateOf<Int?>(null) }
     var duration by rememberSaveable { mutableStateOf<Int?>(null) }
     var ago by rememberSaveable { mutableStateOf(0) }
+    // Tageszeit statt Uhrzeit: beim Nachtragen für einen früheren Tag oder für „heute früher“
+    var part by rememberSaveable { mutableStateOf<de.fembiond.app.domain.DayPart?>(null) }
+    val past = day != null && day != data.today
     var note by rememberSaveable { mutableStateOf("") }
     var eventId by rememberSaveable { mutableStateOf(preselectEvent) }
     val symptoms = remember { mutableStateListOf<String>() }
@@ -97,7 +100,11 @@ fun UnrestScreen(vm: AppViewModel, data: AppData, nav: NavController, preselectE
                         enabled = l != null,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            val time = if (day != null && day != data.today) day.atTime(12, 0) else LocalDateTime.now().minusMinutes(ago.toLong())
+                            val time = when {
+                                past -> backfillTime(day!!, part)
+                                part != null -> backfillTime(data.today, part)
+                                else -> LocalDateTime.now().minusMinutes(ago.toLong())
+                            }
                             // Wie beim Tageseintrag: mehr als zwei Tage zurück gilt als nachgetragen (halbes Gewicht in Häufigkeiten)
                             val backfilled = time.toLocalDate().isBefore(data.today.minusDays(2))
                             vm.run { saveEpisode(time, duration, l!!, symptoms.toList(), triggers.toList(), helped.toList(), note, backfilled = backfilled, eventId = eventId) }
@@ -139,8 +146,20 @@ fun UnrestScreen(vm: AppViewModel, data: AppData, nav: NavController, preselectE
             }
         }
 
-        if (day == null) SectionCard(title = "Wann und wie lange", icon = Icons.Rounded.Schedule) {
-            ChipFlow { whenOptions.forEach { (m, l) -> FilterChip(ago == m, { ago = m }, { Text(l) }) } }
+        SectionCard(title = "Wann und wie lange", icon = Icons.Rounded.Schedule) {
+            if (past) {
+                HintText("Zu welcher Tageszeit etwa? Damit lässt sich auswerten, ob Unruhe z. B. vor allem am frühen Morgen auftritt.")
+                DayPartChips(part, { part = it })
+            } else {
+                ChipFlow { whenOptions.forEach { (m, l) -> FilterChip(part == null && ago == m, { ago = m; part = null }, { Text(l) }) } }
+                // „heute früher“: Tageszeiten, die schon begonnen haben
+                val nowMinute = LocalDateTime.now().let { it.hour * 60 + it.minute }
+                val earlier = de.fembiond.app.domain.DayPart.entries.filter { it.representativeMinute < nowMinute - 180 }
+                if (earlier.isNotEmpty()) {
+                    HintText("Heute früher:")
+                    DayPartChips(part, { part = it }, earlier, unknownLabel = null)
+                }
+            }
             ChipFlow { durations.forEach { (m, l) -> FilterChip(duration == m, { duration = if (duration == m) null else m }, { Text(l) }) } }
         }
 

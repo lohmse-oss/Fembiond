@@ -31,6 +31,17 @@ object DateInput {
         return start to end
     }
 
+    /** Längerer Zeitraum mit Anfang und Ende („1.9.–18.11.“, „1.11.25 bis 15.2.26“) – ohne Begrenzung der Länge. */
+    fun parseSpan(text: String, today: LocalDate): Pair<LocalDate, LocalDate>? {
+        val matches = single.findAll(text).toList()
+        if (matches.size < 2) return null
+        val startHasYear = matches[0].groupValues[3].isNotEmpty()
+        val end = toDate(matches[1], today, null) ?: return null
+        var start = toDate(matches[0], today, if (startHasYear) null else end.year.toString()) ?: return null
+        if (!startHasYear) while (start.isAfter(end)) start = start.minusYears(1)
+        return start to end
+    }
+
     private fun toDate(m: MatchResult, today: LocalDate, fallbackYear: String?): LocalDate? {
         val day = m.groupValues[1].toInt()
         val month = m.groupValues[2].toInt()

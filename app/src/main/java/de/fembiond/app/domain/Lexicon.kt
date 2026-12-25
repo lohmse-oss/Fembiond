@@ -60,7 +60,10 @@ object Lexicon {
         e("Übelkeit", Category.BODY, "übel", "schlecht im magen", "brechreiz", "mir ist schlecht"),
         e("Hautunreinheiten", Category.BODY, "pickel", "unreine haut", "akne"),
         e("Heißhunger", Category.BODY, "fressattacke", "appetit auf süßes", "hunger auf süßes", "heisshunger"),
-        e("Verdauungsprobleme", Category.BODY, "durchfall", "verstopfung", "bauchschmerzen", "bauchweh"),
+        e("Verdauungsprobleme", Category.BODY, "bauchschmerzen", "bauchweh", "magen-darm", "verdauung"),
+        // eigene Begriffe: Durchfall ist z. B. als mögliche Nebenwirkung getrennt auswertbar
+        e("Durchfall", Category.BODY, "durchfälle", "dünner stuhl", "weicher stuhl", suggested = false),
+        e("Verstopfung", Category.BODY, "verstopft", "harter stuhl", suggested = false),
         e("Wassereinlagerungen", Category.BODY, "wasser eingelagert", "geschwollene beine", "geschwollen"),
         e("Schwindel", Category.BODY, "schwindelig", "schwummrig", "benommen"),
         // Werden beim Tippen erkannt, stehen aber nicht als Startvorschlag in der Liste

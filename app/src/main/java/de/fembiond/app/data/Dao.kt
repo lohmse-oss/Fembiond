@@ -199,6 +199,23 @@ interface FembiondDao {
     @Upsert
     suspend fun upsertIntake(i: IntakeEntity)
 
+    @Query("SELECT * FROM intakes WHERE phaseId = :phaseId AND day = :day")
+    suspend fun intake(phaseId: Long, day: Long): IntakeEntity?
+
+    // Vollständig erfasste Zeiträume (Unruhe)
+    @Query("SELECT * FROM complete_ranges ORDER BY start")
+    fun completeRanges(): Flow<List<CompleteRangeEntity>>
+
+    @Upsert
+    suspend fun upsertCompleteRange(r: CompleteRangeEntity): Long
+
+    @Query("DELETE FROM complete_ranges WHERE id = :id")
+    suspend fun deleteCompleteRange(id: Long)
+
+    @Query("SELECT * FROM complete_ranges") suspend fun allCompleteRanges(): List<CompleteRangeEntity>
+    @Query("DELETE FROM complete_ranges") suspend fun clearCompleteRanges()
+    @Insert suspend fun restoreCompleteRanges(l: List<CompleteRangeEntity>)
+
     // GAD-7
     @Query("SELECT * FROM gad ORDER BY day")
     fun gad(): Flow<List<GadEntity>>
@@ -237,6 +254,6 @@ interface FembiondDao {
 
     @Transaction
     suspend fun clearAll() {
-        clearEntries(); clearPanics(); clearEvents(); clearMrs(); clearMeds(); clearGad(); clearSynonyms(); clearTerms(); clearPeriods()
+        clearEntries(); clearPanics(); clearEvents(); clearMrs(); clearMeds(); clearGad(); clearSynonyms(); clearTerms(); clearPeriods(); clearCompleteRanges()
     }
 }

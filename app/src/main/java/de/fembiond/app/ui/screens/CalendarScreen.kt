@@ -225,9 +225,11 @@ fun DayScreen(vm: AppViewModel, data: AppData, nav: NavController, date: LocalDa
             TextButton(onClick = { nav.navigate(Routes.knowledge(knowledge.cycleDay)) }) { Text("Mehr im Zyklus-Wissen") }
         }
 
-        val intakeDays = de.fembiond.app.domain.IntakePlan.dueOn(data.medications, data.summary, data.intakes, date)
+        val intakeDays = de.fembiond.app.domain.IntakePlan.dueOn(data.medications, data.summary, data.intakes, date, data.intakeInfo)
         if (intakeDays.isNotEmpty() && !date.isAfter(data.today)) SectionCard(title = "Einnahme", icon = Icons.Rounded.Medication) {
-            intakeDays.forEach { d -> IntakeCheckRow(d, data.today) { taken -> vm.run { setIntake(d, taken) } } }
+            intakeDays.forEach { d ->
+                IntakeCheckRow(d, data.today, onDetails = { min, dose -> vm.run { setIntakeDetails(d, min, dose) } }) { taken -> vm.run { setIntake(d, taken) } }
+            }
         }
 
         if (dayEvents.isNotEmpty()) SectionCard(title = "Ereignisse", icon = Icons.Rounded.Event) {

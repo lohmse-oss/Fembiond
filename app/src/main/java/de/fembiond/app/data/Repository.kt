@@ -1,6 +1,8 @@
 package de.fembiond.app.data
 
 import de.fembiond.app.domain.Category
+import de.fembiond.app.domain.CompleteRange
+import de.fembiond.app.domain.IntakeInfo
 import de.fembiond.app.domain.CycleEngine
 import de.fembiond.app.domain.CycleSummary
 import de.fembiond.app.domain.GadRecord
@@ -66,6 +68,10 @@ data class AppData(
     val periods: List<PeriodRecord>,
     val medications: List<MedicationPhase>,
     val intakes: Set<Pair<Long, LocalDate>>,
+    /** Uhrzeit und abweichende Dosis zu abgehakten Einnahmen, soweit angegeben. */
+    val intakeInfo: Map<Pair<Long, LocalDate>, IntakeInfo> = emptyMap(),
+    /** Zeiträume, in denen jede Unruhe eingetragen wurde (Tage ohne Eintrag = ruhig). */
+    val completeRanges: List<CompleteRange> = emptyList(),
     val occurrences: List<TermOccurrence>,
     val entries: List<EntryView>,
     val episodes: List<Episode>,
@@ -77,6 +83,12 @@ data class AppData(
     val summary: CycleSummary,
     val parser: TermParser,
 ) {
+    /** Eingabe für die Auswertung eines Zeitraums – mit allem, was dafür erfasst ist. */
+    fun analysisInput(from: LocalDate, to: LocalDate, categories: Set<Category> = Category.entries.toSet()) = de.fembiond.app.domain.AnalysisInput(
+        summary, occurrences, episodes, medications, gad, from, to, categories, events = events,
+        unrestComplete = completeRanges, intakes = de.fembiond.app.domain.IntakePlan.records(medications, intakes, intakeInfo),
+    )
+
     fun suggestions(category: Category): List<TermInfo> =
         terms.filter { it.category == category && !it.hidden }.sortedByDescending { it.score }
 
@@ -118,6 +130,7 @@ data class BackupData(
     val events: List<EventEntity> = emptyList(),
     val mrs: List<MrsEntity> = emptyList(),
     val profile: ProfileEntity? = null,
+    val completeRanges: List<CompleteRangeEntity> = emptyList(),
 )
 
 class Repository(
@@ -157,7 +170,7 @@ class Repository(
         }
     }.distinctUntilChanged()
 
-    val data: StateFlow<AppData?> = combine(base, records, vocab, date) { b, r, v, today -> build(b, r, v, today) }
+    val data: StateFlow<AppData?> = combine(base, records, vocab, date, dao.completeRanges()) { b, r, v, today, cr -> build(b, r, v, today, cr) }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     private var cachedParserKey: Int = 0
@@ -168,6 +181,7 @@ class Repository(
         r: Triple<List<OccurrenceRow>, List<EntryEntity>, Pair<List<PanicEntity>, List<PanicTermRow>>>,
         v: Triple<List<TermEntity>, List<SynonymEntity>, Triple<List<IntakeEntity>, List<GadEntity>, List<EventEntity>>>,
         today: LocalDate,
+        completeE: List<CompleteRangeEntity> = emptyList(),
     ): AppData {
         val (settings, periodE, extra) = b
         val (medE, mrsE, profileE) = extra
@@ -225,6 +239,9 @@ class Repository(
             periods = periods,
             medications = meds,
             intakes = rest.first.filter { it.taken }.map { it.phaseId to LocalDate.ofEpochDay(it.day) }.toSet(),
+            intakeInfo = rest.first.filter { it.taken && (it.minute != null || !it.dose.isNullOrBlank()) }
+                .associate { (it.phaseId to LocalDate.ofEpochDay(it.day)) to IntakeInfo(it.minute, it.dose?.takeIf { d -> d.isNotBlank() }) },
+            completeRanges = completeE.map { CompleteRange(it.id, LocalDate.ofEpochDay(it.start), LocalDate.ofEpochDay(it.end), it.note) },
             occurrences = occ,
             entries = entries,
             episodes = panics,
@@ -383,18 +400,42 @@ class Repository(
         id = id, name = MedicationNames.clean(name).ifBlank { name.trim() }, form = form, dose = MedicationNames.cleanDose(dose), schedule = schedule.name,
         dayFrom = cycleDayFrom, dayTo = cycleDayTo, start = start.toEpochDay(), end = end?.toEpochDay(),
         review = reviewDate?.toEpochDay(), note = note,
+        weekdays = weekdays.fold(0) { acc, d -> acc or (1 shl (d.value - 1)) }, supplement = supplement,
     )
 
     suspend fun deleteMedication(id: Long) = dao.deleteMedPhase(id)
 
-    suspend fun setIntake(phaseId: Long, date: LocalDate, taken: Boolean) =
-        dao.upsertIntake(IntakeEntity(phaseId, date.toEpochDay(), taken))
+    /**
+     * Einnahme abhaken oder lösen. Beim Abhaken wird die Uhrzeit festgehalten, wenn sie sich aus dem Moment ergibt
+     * (heute: jetzt; gestern kurz nach Mitternacht: „nach Mitternacht“) – beim Nachtragen bleibt sie offen.
+     */
+    suspend fun setIntake(phaseId: Long, date: LocalDate, taken: Boolean, now: LocalDateTime = LocalDateTime.now()) {
+        val old = dao.intake(phaseId, date.toEpochDay())
+        if (old?.taken == taken) return
+        dao.upsertIntake(
+            if (taken) IntakeEntity(phaseId, date.toEpochDay(), true, de.fembiond.app.domain.IntakeTime.defaultMinute(date, now), old?.dose)
+            else IntakeEntity(phaseId, date.toEpochDay(), false, null, null),
+        )
+    }
 
     /** Haken für einen Tag der Behandlung setzen oder lösen – unabhängig davon, unter welcher Phase er gespeichert ist. */
     suspend fun setIntake(day: de.fembiond.app.domain.IntakeDay, taken: Boolean) {
         if (taken) day.phase?.let { setIntake(it.id, day.date, true) }
         else day.takenPhaseIds.forEach { setIntake(it, day.date, false) }
     }
+
+    /** Uhrzeit und Dosis einer Einnahme festhalten oder korrigieren; hakt den Tag dabei ab. */
+    suspend fun setIntakeDetails(day: de.fembiond.app.domain.IntakeDay, minute: Int?, dose: String?) {
+        val phaseId = day.takenPhaseIds.firstOrNull() ?: day.phase?.id ?: return
+        dao.upsertIntake(IntakeEntity(phaseId, day.date.toEpochDay(), true, minute, dose?.trim()?.takeIf { it.isNotBlank() }?.let(MedicationNames::cleanDose)))
+    }
+
+    // ---------- Vollständig erfasste Zeiträume ----------
+
+    suspend fun saveCompleteRange(r: CompleteRange) =
+        dao.upsertCompleteRange(CompleteRangeEntity(r.id, minOf(r.start, r.end).toEpochDay(), maxOf(r.start, r.end).toEpochDay(), r.note.trim()))
+
+    suspend fun deleteCompleteRange(id: Long) = dao.deleteCompleteRange(id)
 
     // ---------- GAD-7 ----------
 
@@ -425,7 +466,7 @@ class Repository(
             periods = dao.periodsOnce(), terms = dao.termsOnce(), synonyms = dao.allSynonyms(), entries = dao.allEntries(),
             entryTerms = dao.allEntryTerms(), panics = dao.allPanics(), panicTerms = dao.allPanicTerms(),
             meds = dao.allMedPhases(), intakes = dao.allIntakes(), gad = dao.allGad(), events = dao.allEvents(),
-            mrs = dao.allMrs(), profile = dao.profileOnce(),
+            mrs = dao.allMrs(), profile = dao.profileOnce(), completeRanges = dao.allCompleteRanges(),
         ),
     )
 
@@ -436,6 +477,7 @@ class Repository(
         dao.restoreEntries(b.entries); dao.restoreEntryTerms(b.entryTerms); dao.restorePanics(b.panics)
         dao.restorePanicTerms(b.panicTerms); dao.restoreMeds(b.meds); dao.restoreIntakes(b.intakes); dao.restoreGad(b.gad); dao.restoreEvents(b.events); dao.restoreMrs(b.mrs)
         b.profile?.let { dao.upsertProfile(it) }
+        dao.restoreCompleteRanges(b.completeRanges)
     }
 
     companion object {
@@ -450,6 +492,7 @@ private fun MedPhaseEntity.toDomain() = MedicationPhase(
     schedule = runCatching { ScheduleType.valueOf(schedule) }.getOrDefault(ScheduleType.CONTINUOUS),
     cycleDayFrom = dayFrom, cycleDayTo = dayTo, start = LocalDate.ofEpochDay(start), end = end?.let(LocalDate::ofEpochDay),
     reviewDate = review?.let(LocalDate::ofEpochDay), note = note,
+    weekdays = java.time.DayOfWeek.entries.filter { weekdays and (1 shl (it.value - 1)) != 0 }.toSet(), supplement = supplement,
 )
 
 private fun OccurrenceRow.toOccurrence() = TermOccurrence(

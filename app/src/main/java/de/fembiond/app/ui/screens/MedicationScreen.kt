@@ -29,6 +29,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import de.fembiond.app.data.AppData
@@ -100,12 +108,13 @@ fun MedicationScreen(vm: AppViewModel, data: AppData, nav: NavController) {
             val (taken, due) = adherence(m, data)
             val group = groups.firstOrNull { g -> g.phases.any { it.id == m.id } }
             SectionCard(title = m.displayName(), icon = Icons.Rounded.Medication, container = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
-                Text("Schema: ${m.scheduleLabel()}")
+                Text("Schema: ${m.scheduleLabel()}" + if (m.supplement) " · Ergänzungsmittel" else "")
                 HintText(if (m.end == null) "seit ${m.start.short()} (laufend)" else "${m.start.short()} – ${m.end.short()}")
                 if (group != null && (group.phases.size > 1 || !group.shortLabel.equals(MedicationNames.clean(m.name), ignoreCase = true))) {
                     HintText("In der Auswertung: ${group.shortLabel}" + if (group.phases.size > 1) " (${group.phases.size} Phasen zusammengefasst)" else "")
                 }
                 if (due > 0) HintText("Einnahme: $taken von $due fälligen Tagen abgehakt")
+                if (m.schedule == ScheduleType.AS_NEEDED) data.intakes.count { it.first == m.id }.let { n -> HintText(if (n == 0) "Bisher keine Einnahme abgehakt" else "$n-mal eingenommen") }
                 m.reviewDate?.let { HintText("Neubefund/Arzttermin: ${it.short()}") }
                 if (m.note.isNotBlank()) HintText(m.note)
                 ChipFlow {
@@ -150,7 +159,7 @@ fun MedicationScreen(vm: AppViewModel, data: AppData, nav: NavController) {
 }
 
 @Composable
-private fun MedicationDialog(
+internal fun MedicationDialog(
     initial: MedicationPhase,
     title: String,
     today: java.time.LocalDate,
@@ -170,13 +179,15 @@ private fun MedicationDialog(
     var end by remember { mutableStateOf(initial.end?.short() ?: "") }
     var review by remember { mutableStateOf(initial.reviewDate?.short() ?: "") }
     var note by remember { mutableStateOf(initial.note) }
+    var weekdays by remember { mutableStateOf(initial.weekdays) }
+    var supplement by remember { mutableStateOf(initial.supplement) }
     val startDate = DateInput.parseRange(start, today.plusYears(1))?.first
     val endDate = end.takeIf { it.isNotBlank() }?.let { DateInput.parseRange(it, today.plusYears(1))?.first }
     val reviewDate = review.takeIf { it.isNotBlank() }?.let { DateInput.parseRange(it, today.plusYears(1))?.first }
     val endInvalid = end.isNotBlank() && (endDate == null || (startDate != null && endDate.isBefore(startDate)))
     val parsed = remember(name) { MedicationNames.parse(name) }
 
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -201,14 +212,40 @@ private fun MedicationDialog(
                     supportingText = if (endInvalid) ({ Text(if (endDate == null) "Datum nicht erkannt" else "Das Ende liegt vor dem Start") }) else null)
                 ChipFlow { listOf("oral", "vaginal", "Creme/Gel", "Pflaster", "andere").forEach { f -> FilterChip(form == f, { form = f }, { Text(f) }) } }
                 OutlinedTextField(dose, { dose = it }, label = { Text("Dosis (optional), z. B. 200 mg") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Einnahmeschema", style = MaterialTheme.typography.labelLarge)
                 ChipFlow {
                     FilterChip(schedule == ScheduleType.CYCLIC, { schedule = ScheduleType.CYCLIC }, { Text("zyklisch") })
                     FilterChip(schedule == ScheduleType.CONTINUOUS, { schedule = ScheduleType.CONTINUOUS }, { Text("durchgehend") })
+                    FilterChip(schedule == ScheduleType.WEEKLY, { schedule = ScheduleType.WEEKLY }, { Text("wöchentlich") })
+                    FilterChip(schedule == ScheduleType.AS_NEEDED, { schedule = ScheduleType.AS_NEEDED }, { Text("bei Bedarf") })
                 }
-                if (schedule == ScheduleType.CYCLIC) {
-                    Stepper("ab Zyklustag", from, 1..40, "") { from = it; if (to < it) to = it }
-                    Stepper("bis Zyklustag", to, from..60, "") { to = it }
-                    HintText("${to - from + 1} Einnahmetage pro Zyklus")
+                when (schedule) {
+                    ScheduleType.CYCLIC -> {
+                        Stepper("ab Zyklustag", from, 1..40, "") { from = it; if (to < it) to = it }
+                        Stepper("bis Zyklustag", to, from..60, "") { to = it }
+                        HintText("${to - from + 1} Einnahmetage pro Zyklus")
+                    }
+                    ScheduleType.WEEKLY -> {
+                        ChipFlow {
+                            java.time.DayOfWeek.entries.forEach { d ->
+                                FilterChip(d in weekdays, { weekdays = if (d in weekdays) weekdays - d else weekdays + d }, { Text(de.fembiond.app.domain.WEEKDAY_SHORT[d.value - 1]) })
+                            }
+                        }
+                        HintText(if (weekdays.isEmpty()) "Wähle mindestens einen Wochentag." else "Einnahme an ${weekdays.size} ${if (weekdays.size == 1) "Tag" else "Tagen"} pro Woche – nur an diesen Tagen wird erinnert.")
+                    }
+                    ScheduleType.AS_NEEDED -> HintText("Kein fester Plan: Es wird nicht erinnert und nichts gilt als offen. Jede Einnahme lässt sich auf dem Startbildschirm abhaken.")
+                    ScheduleType.CONTINUOUS -> {}
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(supplement, role = Role.Checkbox, onValueChange = { supplement = it }).heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = supplement, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
+                    Column {
+                        Text("Ergänzungsmittel", style = MaterialTheme.typography.bodyLarge)
+                        Text("z. B. Vitamin D oder Magnesium: Einnahme wird geführt, zählt aber nicht als Medikation für Prognose und Vorher/Nachher-Vergleich.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 OutlinedTextField(review, { review = it }, label = { Text("Neubefund / Arzttermin (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(note, { note = it }, label = { Text("Notiz") }, modifier = Modifier.fillMaxWidth())
@@ -216,13 +253,14 @@ private fun MedicationDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank() && startDate != null && !endInvalid, onClick = {
+            TextButton(enabled = name.isNotBlank() && startDate != null && !endInvalid && (schedule != ScheduleType.WEEKLY || weekdays.isNotEmpty()), onClick = {
                 onSave(
                     initial.copy(
                         name = name.trim(), form = form, dose = dose.trim(), schedule = schedule,
                         cycleDayFrom = if (schedule == ScheduleType.CYCLIC) from else null,
                         cycleDayTo = if (schedule == ScheduleType.CYCLIC) to else null,
                         start = startDate!!, end = endDate, reviewDate = reviewDate, note = note.trim(),
+                        weekdays = if (schedule == ScheduleType.WEEKLY) weekdays else emptySet(), supplement = supplement,
                     )
                 )
             }) { Text("Speichern") }

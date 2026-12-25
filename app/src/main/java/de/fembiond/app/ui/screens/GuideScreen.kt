@@ -137,6 +137,8 @@ object Guide {
 - **5 Panikattacke**
 - Optional: Bezug zu einem Ereignis, körperliche Anzeichen, Auslöser und was geholfen hat. Nur die Stufe ist Pflicht – lieber kurz erfassen als gar nicht.
 - Mehrere Einträge am Tag sind ausdrücklich erwünscht, z. B. wenn die Unruhe vor einem Termin zunimmt.
+- **Wann?** Für heute wählst du „gerade eben“, „vor 1 Std.“ oder eine frühere Tageszeit. Beim **Nachtragen** für einen anderen Tag gibst du die ungefähre Tageszeit an (früher Morgen, Vormittag … Nacht) – oder „weiß nicht“. So kann die Auswertung zeigen, ob Unruhe z. B. vor allem am frühen Morgen auftritt.
+- Hast du für einen früheren Zeitraum **jede** Unruhe nachgetragen, markiere ihn unter **Mehr → Historie & Perioden → Unruhe vollständig erfasst**. Tage ohne Eintrag zählen dort als ruhig; erst damit ist der Vergleich vor und unter einer Behandlung fair.
 """.trimIndent()),
         GuideSection("events", "Ereignisse planen", Icons.Rounded.Event, """
 - Unter **Mehr → Ereignisse** oder über die Karte „Anstehend“ planst du Feiern, Essen gehen, Konzerte und Termine.
@@ -151,7 +153,10 @@ object Guide {
 - **Neue Dosis / neues Schema** nur, wenn sich die Behandlung wirklich ändert: Die bisherige Phase endet, die neue beginnt – beide bleiben für Vergleiche erhalten.
 - Die Schreibweise ist egal: „Progesteron“, der Name des Präparats oder beides zusammen werden als **dieselbe Behandlung** erkannt und in der Auswertung zusammengefasst. Leerzeichen, Striche und ® spielen keine Rolle.
 - Ist dieselbe Behandlung versehentlich doppelt eingetragen, bietet die App **Zusammenführen** an – abgehakte Einnahmen bleiben erhalten.
-- Bei zyklischem Schema erinnert die App an fälligen Tagen; die Einnahme hakst du auf dem Startbildschirm oder direkt im Widget ab.
+- **Schema:** *zyklisch* (an bestimmten Zyklustagen), *durchgehend* (täglich), *wöchentlich* (an gewählten Wochentagen, z. B. Vitamin D jeden Sonntag) oder *bei Bedarf* (kein Plan, nichts gilt als vergessen – jede Einnahme lässt sich einfach abhaken).
+- **Ergänzungsmittel** (Vitamin D, Magnesium …): Mit diesem Haken wird die Einnahme geführt, zählt aber nicht als Medikation – Prognose, „Zyklen unter Medikation“ und der Vorher/Nachher-Vergleich bleiben davon unberührt.
+- An fälligen Tagen erinnert die App; die Einnahme hakst du auf dem Startbildschirm, in der Benachrichtigung oder direkt im Widget ab. Blieb sie offen, fragt die App **am nächsten Morgen** einmal nach – mit „Gestern eingenommen“ direkt in der Meldung.
+- **Uhrzeit und Dosis:** Beim Abhaken für heute merkt sich die App die Uhrzeit. Unter dem Haken lässt sie sich ändern oder nachtragen, ebenso eine abweichende **Dosis an diesem Tag** (z. B. 100 statt 200 mg). Hakst du kurz nach Mitternacht den Vortag ab, zählt das als Einnahme „nach Mitternacht“ für den Vorabend. Die Auswertung zeigt damit, ob späte Einnahme oder Dosis mit Unruhe am Folgetag zusammenhängt.
 - **Einnahme vergessen abzuhaken?** Die Medikationskarte auf dem Startbildschirm zeigt die letzten 7 Tage als Kreise: Haken = eingenommen, leerer Kreis = offen. Tag antippen trägt nach oder korrigiert; für den Vortag gibt es zusätzlich die Taste **Gestern eingenommen**. Dasselbe geht über einen Tag im Zyklusring oder im Kalender.
 - Zyklen unter Medikation werden markiert und fließen nicht in die natürliche Grundlinie und die Perimenopause-Einordnung ein.
 """.trimIndent()),
@@ -169,8 +174,10 @@ object Guide {
 - **Wann tritt was auf?** (Heatmap): je dunkler, desto häufiger tritt ein Begriff an diesem Zyklustag auf. Feld antippen für Details.
 - **Vor der Periode vs. danach**: vergleicht die 7 Tage vor der Periode mit Tag 4–10 (DRSP-Methode). Ab etwa 30 % Zunahme gilt ein Muster als deutlich.
 - **Wiederkehrende Unruhe im Zyklus**: zählt je Zyklus, an welchen Zyklustagen Unruhe auftrat („in 5 von 9 Zyklen an Zyklustag 21–23“). Das funktioniert auch, wenn früher nur die unruhigen Tage nachgetragen wurden. Hinterlegte Bereiche wiederholen sich in mindestens der Hälfte der Zyklen.
+- **Unruhe nach Tageszeit**: Säulen für früher Morgen (4–9 Uhr), Vormittag, Nachmittag, Abend und Nacht (22–4 Uhr). Gezählt werden nur Episoden mit bekannter Uhrzeit oder Tageszeit; eine Häufung wird ab 8 solchen Episoden benannt.
+- **Einnahme und Unruhe am Folgetag**: je Einnahme, ob am Tag danach Unruhe erfasst wurde – getrennt nach Uhrzeit der Einnahme und nach Dosis. Erst ab 4 Einnahmen je Gruppe aussagekräftig und nur ein Hinweis fürs Arztgespräch: Zyklustag, Schlaf und Termine sind nicht herausgerechnet.
 - **Unruhe nach Phase**: Anzahl, mittlere Stufe und relative Häufigkeit (1× = Durchschnitt; berücksichtigt, wie lang die Phasen sind).
-- **Vorher / Nachher Medikation**: Balken je Kennzahl auf gemeinsamer Skala. Sind für einen Abschnitt fast nur unruhige Tage erfasst (z. B. nachgetragen), weist die App darauf hin – Häufigkeiten sind dann nicht fair vergleichbar.
+- **Vorher / Nachher Medikation**: Balken je Kennzahl auf gemeinsamer Skala. Sind für einen Abschnitt fast nur unruhige Tage erfasst (z. B. nachgetragen), weist die App darauf hin – Häufigkeiten sind dann nicht fair vergleichbar. Wurde in dem Zeitraum tatsächlich jede Unruhe notiert, kannst du ihn als **vollständig erfasst** markieren; dann zählen die übrigen Tage als ruhig. Ergänzungsmittel erscheinen im Vergleich nicht.
 - **Diagramme**: Punkt oder Säule antippen (oder waagerecht ziehen) zeigt den genauen Wert. Lücken bedeuten Wochen ohne Einträge.
 - **Unruhe rund um Ereignisse**: mittlere höchste Stufe an den Tagen vor und nach Ereignissen – zeigt, wie sich Erwartungsunruhe aufbaut. Dazu Auswertungen nach Ereignisart und nach Zeitpunkt im Zyklus.
 - **Jahresübersicht**: ein Kästchen pro Tag der letzten 12 Monate, gefärbt nach Unruhe; Periodentage umrandet.
@@ -181,6 +188,7 @@ object Guide {
 """.trimIndent()),
         GuideSection("terms", "Begriffe verwalten", Icons.AutoMirrored.Rounded.Label, """
 - Unter **Mehr → Begriffe verwalten** pflegst du alle Vorschlagslisten – Psyche, Körper, Leben, Medikation, Unruhe-Anzeichen, Auslöser, „Was geholfen hat“ und Ereignisarten.
+- Bei einem **neuen Begriff** schlägt die App die Kategorie aus dem Wort vor („…schmerzen“ → Körper, „Grübeln“ → Psyche) – unabhängig davon, welcher Reiter gerade offen ist. Ein Tipp auf eine andere Kategorie genügt zum Ändern.
 - Begriff antippen: **umbenennen**, **Kategorie ändern**, **zusammenführen** (alle Einträge wandern zum anderen Begriff, der alte Name wird weiter erkannt) oder **löschen** (nur wenn nie verwendet).
 - **Ausblenden** (Augen-Symbol): erscheint nicht mehr als Vorschlag, bleibt aber in der Statistik.
 - Filter **Nie genutzt**, **Selten** und **Ausgeblendet** helfen beim Aufräumen. Die Karte **Mögliche Doppelte** schlägt ähnliche Begriffe zum Zusammenführen vor.

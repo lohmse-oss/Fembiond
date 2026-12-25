@@ -68,7 +68,9 @@ object AgentExport {
                     })
                 }
             }
-            put("medication_phases", ExportJson.medications(input.medications, intakes, includeNotes = true, inRange = ::inRange))
+            put("medication_phases", ExportJson.medications(input.medications, intakes, includeNotes = true, inRange = ::inRange,
+                info = input.intakes.associate { (it.phase.id to it.date) to it.info }.filterValues { it.minute != null || it.dose != null }))
+            put("unrest_fully_recorded_ranges", ExportJson.completeRanges(input.unrestComplete))
             put("medication_groups_used_in_analysis", ExportJson.medicationGroups(input.medications))
             putJsonArray("daily_entries") {
                 input.occurrences.filter { !it.date.isBefore(input.from) && !it.date.isAfter(input.to) && it.category in input.categories }
@@ -95,6 +97,7 @@ object AgentExport {
                     val info = CycleEngine.dayInfo(s, p.date)
                     add(buildJsonObject {
                         put("datetime", p.time.toString())
+                        put("time_of_day_known", UnrestDaytimes.timeKnown(p))
                         info?.let { put("cycle_day", it.cycleDay); put("phase", it.phase.name); it.daysBeforeNext?.let { n -> put("days_before_next_period", n) } }
                         put("level_1_5", p.level)
                         put("level_label", p.unrestLevel.label)
@@ -201,6 +204,8 @@ object AgentExport {
                 }
                 put("medication_comparison", ExportJson.comparison(result.compare))
                 put("unrest_pattern_by_cycle_day", ExportJson.unrestPattern(result.unrestPattern))
+                put("unrest_by_time_of_day", ExportJson.daytime(result.daytime))
+                put("intake_and_next_day_unrest", ExportJson.intakeEffects(result.intakeEffects))
                 put("co_occurrence_same_day", ExportJson.pairs(result.coOccurrence))
                 put("follows_next_day", ExportJson.pairs(result.nextDay))
                 put("weekly_trends", ExportJson.weeklyTrends(result.trends))
@@ -232,6 +237,9 @@ object AgentExport {
             appendLine("- Intensitäten auf einer Skala von 1 (leicht) bis 5 (sehr stark). `Schlafqualität` und `Energie` sind Skalenwerte 1–5 (5 = sehr gut).")
             appendLine("- `backfilled` = nachträglich aus Notizen erfasst (geringer gewichtet), `approximate` = Datum ungefähr.")
             appendLine("- Nachgetragene Zeiträume enthalten oft nur die Tage mit Beschwerden. Häufigkeiten „pro erfasste Tage“ sind dort nicht aussagekräftig; `unrest_pattern_by_cycle_day` und `unrest_days_per_cycle` zählen deshalb je Zyklus.")
+            appendLine("- `unrest_fully_recorded_ranges`: Zeiträume, in denen jede Unruhe eingetragen wurde – Tage ohne Episode gelten dort als ruhig und zählen in Häufigkeiten mit.")
+            appendLine("- `time_of_day_known: false` bei einer Episode = für einen früheren Tag nachgetragen, Uhrzeit 12:00 ist ein Platzhalter. `unrest_by_time_of_day` zählt nur Episoden mit bekannter Tageszeit (Nacht = 22–4 Uhr).")
+            appendLine("- `intake_details`: Uhrzeit und ggf. abweichende Dosis einer Einnahme; `after_midnight: true` = nach Mitternacht genommen, gehört aber zum genannten Abend. `is_supplement: true` = Ergänzungsmittel, zählt nicht als Medikation. `schedule`: CYCLIC, CONTINUOUS, WEEKLY, AS_NEEDED.")
             appendLine("- `medication_groups_used_in_analysis` fasst Phasen derselben Behandlung zusammen (gleicher Wirkstoff, auch wenn Wirkstoff- und Präparatname gemischt eingetragen wurden).")
             appendLine("- `daily_entries` enthält nur Tage mit Tageseintrag; Tage, an denen nur eine Unruhe-Episode erfasst wurde, stehen in `unrest_episodes`.")
             appendLine("- Zyklen mit `medicated: true` lagen unter Medikation (z. B. zyklisches Progesteron mit Abbruchblutung) und sind nicht in der natürlichen Grundlinie enthalten.")

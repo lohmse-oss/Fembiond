@@ -52,6 +52,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
@@ -265,3 +267,56 @@ fun LabeledRow(label: String, modifier: Modifier = Modifier, content: @Composabl
 }
 
 val ContentPadding = PaddingValues(horizontal = 16.dp)
+
+
+/** Auswahl der Tageszeit, wenn die genaue Uhrzeit nicht (mehr) bekannt ist. null = nicht angegeben. */
+@Composable
+fun DayPartChips(
+    selected: de.fembiond.app.domain.DayPart?,
+    onSelect: (de.fembiond.app.domain.DayPart?) -> Unit,
+    parts: List<de.fembiond.app.domain.DayPart> = de.fembiond.app.domain.DayPart.entries,
+    unknownLabel: String? = "weiß nicht",
+) {
+    de.fembiond.app.ui.ChipFlow {
+        parts.forEach { p ->
+            androidx.compose.material3.FilterChip(selected == p, { onSelect(if (selected == p) null else p) }, { androidx.compose.material3.Text("${p.chip} ${p.range.removeSuffix(" Uhr")}") },
+                modifier = Modifier.semantics { contentDescription = "${p.label}, ${p.range}" })
+        }
+        if (unknownLabel != null) androidx.compose.material3.FilterChip(selected == null, { onSelect(null) }, { androidx.compose.material3.Text(unknownLabel) })
+    }
+}
+
+/** Zeitpunkt einer nachgetragenen Episode: Mitte der gewählten Tageszeit, ohne Angabe 12:00 Uhr (= unbekannt). */
+fun backfillTime(day: java.time.LocalDate, part: de.fembiond.app.domain.DayPart?): java.time.LocalDateTime =
+    part?.let { day.atTime(it.representativeMinute / 60, it.representativeMinute % 60) } ?: day.atTime(12, 0)
+
+
+/** In Vorschau und Bildschirmfoto-Tests werden Dialoge als Karte im Inhalt gezeichnet statt in einem eigenen Fenster. */
+val LocalInlineDialogs = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Dialog der App – wie [androidx.compose.material3.AlertDialog], für Tests auch ohne eigenes Fenster darstellbar. */
+@Composable
+fun AppDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable (() -> Unit)? = null,
+) {
+    if (!LocalInlineDialogs.current) {
+        androidx.compose.material3.AlertDialog(onDismissRequest = onDismissRequest, title = title, text = text, confirmButton = confirmButton, dismissButton = dismissButton)
+        return
+    }
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.padding(16.dp),
+    ) {
+        androidx.compose.foundation.layout.Column(Modifier.padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)) {
+            androidx.compose.material3.ProvideTextStyle(androidx.compose.material3.MaterialTheme.typography.headlineSmall) { title() }
+            androidx.compose.material3.ProvideTextStyle(androidx.compose.material3.MaterialTheme.typography.bodyMedium) { text() }
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+                dismissButton?.invoke(); confirmButton()
+            }
+        }
+    }
+}

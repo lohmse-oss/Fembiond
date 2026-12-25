@@ -166,6 +166,89 @@ class ScreenshotTest {
         MedicationScreen(it, data.copy(medications = meds), rememberNavController())
     }
 
+    @Composable
+    private fun column(content: @Composable () -> Unit) = androidx.compose.foundation.layout.Column(
+        androidx.compose.ui.Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+    ) { content() }
+
+    private fun daytimeCards(): @Composable (AppViewModel) -> Unit = {
+        val t = data.today
+        fun ep(back: Long, hour: Int, level: Int = 3) = de.fembiond.app.domain.Episode(time = t.minusDays(back).atTime(hour, 20), durationMinutes = null, level = level,
+            symptoms = emptyList(), triggers = emptyList(), helped = emptyList())
+        val eps = listOf(ep(2, 5), ep(5, 6), ep(9, 5, 4), ep(14, 7), ep(20, 5, 5), ep(26, 6), ep(31, 4), ep(11, 15), ep(17, 20, 2), ep(23, 10, 2), ep(29, 23), ep(35, 12)) +
+            (40L..43L).map { de.fembiond.app.domain.Episode(time = t.minusDays(it).atTime(12, 0), durationMinutes = null, level = 3, symptoms = emptyList(), triggers = emptyList(), helped = emptyList(), backfilled = true) }
+        val med = data.medications[0].copy(dose = "200 mg, ab Zyklustag 22 auf 100 mg reduziert")
+        val intakes = (1L..6L).map { de.fembiond.app.domain.IntakeRecord(t.minusDays(40 + it * 2), med, de.fembiond.app.domain.IntakeInfo(21 * 60 + 30)) } +
+            listOf(3L, 6L, 10L, 15L, 21L).map { de.fembiond.app.domain.IntakeRecord(t.minusDays(it), med, de.fembiond.app.domain.IntakeInfo(1440 + 25, "100 mg")) } +
+            listOf(27L, 33L).map { de.fembiond.app.domain.IntakeRecord(t.minusDays(it), med, de.fembiond.app.domain.IntakeInfo(23 * 60 + 20)) } +
+            listOf(60L, 62L).map { de.fembiond.app.domain.IntakeRecord(t.minusDays(it), med) }
+        column {
+            de.fembiond.app.ui.screens.UnrestDaytimeCard(de.fembiond.app.domain.UnrestDaytimes.analyze(eps))
+            de.fembiond.app.ui.screens.IntakeEffectsCard(de.fembiond.app.domain.IntakeEffectsAnalysis.analyze(intakes, eps, t.minusDays(90), t))
+        }
+    }
+    /** Reiter „Unruhe“: Tageszeit der Episoden und Unruhe am Tag nach der Einnahme, nach Uhrzeit und Dosis. */
+    @Config(qualifiers = "w412dp-h1500dp-xxhdpi")
+    @Test fun analysisDaytime() = shot("23_auswertung_tageszeit", content = daytimeCards())
+    @Config(qualifiers = "w412dp-h1500dp-xxhdpi")
+    @Test fun analysisDaytimeDark() = shot("23_auswertung_tageszeit_dunkel", dark = true, content = daytimeCards())
+
+    /** Einnahme mit Uhrzeit und Tagesdosis, wöchentliches Ergänzungsmittel, Einnahme bei Bedarf, vollständig erfasster Zeitraum. */
+    @Config(qualifiers = "w360dp-h1900dp-xhdpi")
+    @Test fun intakeSchedules() = shot("24_einnahme_schemata") { vm ->
+        val t = data.today
+        val med = data.medications[0].copy(dose = "200 mg, ab Zyklustag 22 auf 100 mg reduziert")
+        val vitamin = de.fembiond.app.domain.MedicationPhase(50, "Vitamin D", "oral", "20000 IE", de.fembiond.app.domain.ScheduleType.WEEKLY, null, null, t.minusDays(90), null,
+            weekdays = setOf(t.minusDays(3).dayOfWeek), supplement = true)
+        val magnesium = de.fembiond.app.domain.MedicationPhase(51, "Magnesium", "oral", "300 mg", de.fembiond.app.domain.ScheduleType.AS_NEEDED, null, null, t.minusDays(90), null, supplement = true)
+        val meds = listOf(med, vitamin, magnesium)
+        val taken = data.intakes + (med.id to t) + (vitamin.id to t.minusDays(3)) + (magnesium.id to t.minusDays(1)) + (magnesium.id to t.minusDays(4))
+        val info = mapOf((med.id to t) to de.fembiond.app.domain.IntakeInfo(22 * 60 + 40, "100 mg"), (med.id to t.minusDays(1)) to de.fembiond.app.domain.IntakeInfo(1440 + 20))
+        val d = data.copy(medications = meds, intakes = taken, intakeInfo = info,
+            completeRanges = listOf(de.fembiond.app.domain.CompleteRange(1, t.minusDays(200), t.minusDays(120))))
+        column {
+            de.fembiond.app.domain.IntakePlan.overviews(meds, d.summary, taken, t, info = info).forEach { o ->
+                de.fembiond.app.ui.screens.IntakeCard(o, t, onDetails = { _, _, _ -> }) { _, _ -> }
+            }
+            de.fembiond.app.ui.screens.CompleteRangesCard(vm, d)
+        }
+    }
+
+    private fun dialogShot(name: String, content: @Composable () -> Unit) {
+        // Dialogfenster kommen unter Robolectric nicht zur Ruhe – der Dialog wird deshalb als Karte im Inhalt gezeichnet
+        compose.setContent {
+            FembiondTheme(ThemeMode.LIGHT) {
+                androidx.compose.runtime.CompositionLocalProvider(de.fembiond.app.ui.screens.LocalInlineDialogs provides true) { content() }
+            }
+        }
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(1500); compose.waitForIdle()
+        compose.onRoot().captureRoboImage("$dir/$name.png")
+    }
+    /** Uhrzeit und Dosis einer Einnahme nachtragen – hier kurz nach Mitternacht für den Vorabend. */
+    @Config(qualifiers = "w360dp-h760dp-xhdpi")
+    @Test fun intakeDetailDialog() = dialogShot("25_einnahme_uhrzeit") {
+        val med = data.medications[0].copy(dose = "200 mg, ab Zyklustag 22 auf 100 mg reduziert")
+        val y = data.today.minusDays(1)
+        de.fembiond.app.ui.screens.IntakeDetailDialog(
+            de.fembiond.app.domain.IntakeDay(y, med.displayName(), med, listOf(med.id), info = de.fembiond.app.domain.IntakeInfo(1440 + 20, "100 mg")), onDismiss = {}) { _, _ -> }
+    }
+    /** Medikation anlegen: wöchentliches Ergänzungsmittel. */
+    @Config(qualifiers = "w360dp-h1500dp-xhdpi")
+    @Test fun medicationDialogWeekly() = dialogShot("26_medikation_woechentlich") {
+        de.fembiond.app.ui.screens.MedicationDialog(
+            de.fembiond.app.domain.MedicationPhase(0, "Vitamin D", "oral", "20000 IE", de.fembiond.app.domain.ScheduleType.WEEKLY, null, null, data.today, null,
+                weekdays = setOf(java.time.DayOfWeek.SUNDAY), supplement = true),
+            "Neue Phase", data.today, emptyList(), null, onDismiss = {}, onDelete = null, onSave = {})
+    }
+    /** Neuer Begriff: Die Kategorie wird aus dem Wort vorgeschlagen, auch wenn der Reiter „Psyche“ offen war. */
+    @Config(qualifiers = "w360dp-h900dp-xhdpi")
+    @Test fun newTermCategoryGuess() = dialogShot("27_begriff_kategorie") {
+        de.fembiond.app.ui.screens.NewTermDialog(data, "diffuse Gliederschmerzen", de.fembiond.app.domain.Category.MIND, onDismiss = {}, onNew = { _, _ -> }, onMap = { _, _ -> })
+    }
+    /** Unruhe für einen früheren Tag nachtragen: Tageszeit statt Uhrzeit. */
+    @Config(qualifiers = "w360dp-h1300dp-xhdpi")
+    @Test fun unrestPastDay() = shot("03_unruhe_nachtragen") { UnrestScreen(it, data, rememberNavController(), day = data.today.minusDays(3)) }
+
     @Config(qualifiers = "w412dp-h7600dp-xxhdpi")
     @Test fun analysis() = shot("06_auswertung") { AnalysisScreen(data, rememberNavController()) }
 

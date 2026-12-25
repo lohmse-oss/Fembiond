@@ -60,30 +60,50 @@ object Reminders {
     }
 }
 
+/** Ab dieser Stunde wird morgens an eine gestern offen gebliebene Einnahme erinnert. */
+private const val MORNING_HOUR = 8
+
 class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as FembiondApp
         val data = withTimeoutOrNull(20_000) { app.repository.data.filterNotNull().first() } ?: return Result.success()
         de.fembiond.app.widget.CycleWidget.refresh(applicationContext)
         val s = data.settings
-        if (!s.reminderEnabled || !s.onboardingDone || LocalTime.now().hour != s.reminderHour) return Result.success()
+        if (!s.reminderEnabled || !s.onboardingDone) return Result.success()
         val prefs = applicationContext.getSharedPreferences("reminders", Context.MODE_PRIVATE)
         val today = LocalDate.now()
+        val hour = LocalTime.now().hour
+
+        fun intakeAction(phaseId: Long, day: LocalDate, nid: Int) = android.app.PendingIntent.getBroadcast(
+            applicationContext, nid,
+            Intent(applicationContext, IntakeActionReceiver::class.java)
+                .putExtra(IntakeActionReceiver.EXTRA_PHASE, phaseId)
+                .putExtra(IntakeActionReceiver.EXTRA_DAY, day.toEpochDay())
+                .putExtra(IntakeActionReceiver.EXTRA_NOTIFICATION, nid),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        // Am Morgen: Ist die Einnahme von gestern offen geblieben? Dann einmal nachfragen – mit Abhaken direkt aus der Meldung.
+        if (hour >= MORNING_HOUR && prefs.getLong("lastOpen", -1) != today.toEpochDay()) {
+            prefs.edit().putLong("lastOpen", today.toEpochDay()).apply()
+            val yesterday = today.minusDays(1)
+            de.fembiond.app.domain.IntakePlan.openOn(data.medications, data.summary, data.intakes, yesterday).forEach { d ->
+                val m = d.phase ?: return@forEach
+                val nid = 1500 + m.id.toInt()
+                Reminders.notify(applicationContext, nid, "Einnahme gestern noch offen", "${m.displayName()}: Falls du sie genommen hast, kannst du sie hier abhaken.", Routes.HOME,
+                    listOf(Reminders.Action("Gestern eingenommen", intakeAction(m.id, yesterday, nid))))
+            }
+        }
+
+        if (hour != s.reminderHour) return Result.success()
         if (prefs.getLong("last", -1) == today.toEpochDay()) return Result.success()
         prefs.edit().putLong("last", today.toEpochDay()).apply()
 
-        data.medications.filter { CycleEngine.intakeDue(it, data.summary, today) && (it.id to today) !in data.intakes }.forEach { m ->
+        de.fembiond.app.domain.IntakePlan.openOn(data.medications, data.summary, data.intakes, today).forEach { d ->
+            val m = d.phase ?: return@forEach
             val nid = 1000 + m.id.toInt()
-            val taken = android.app.PendingIntent.getBroadcast(
-                applicationContext, nid,
-                Intent(applicationContext, IntakeActionReceiver::class.java)
-                    .putExtra(IntakeActionReceiver.EXTRA_PHASE, m.id)
-                    .putExtra(IntakeActionReceiver.EXTRA_DAY, today.toEpochDay())
-                    .putExtra(IntakeActionReceiver.EXTRA_NOTIFICATION, nid),
-                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
-            )
             Reminders.notify(applicationContext, nid, "Einnahme: ${m.name}", "Heute laut Schema fällig (${m.scheduleLabel()}).", Routes.HOME,
-                listOf(Reminders.Action("Eingenommen", taken)))
+                listOf(Reminders.Action("Eingenommen", intakeAction(m.id, today, nid))))
         }
         val cur = data.summary.current
         if (cur != null && cur.cycleDay == 14 && data.progesteronePhaseMissing &&

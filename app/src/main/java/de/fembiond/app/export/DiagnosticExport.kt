@@ -36,7 +36,7 @@ object DiagnosticExport {
         val from = (recordDates + data.periods.map { it.start }).minOrNull() ?: data.today
         // Bis zum letzten Eintrag, auch falls er (z. B. nach einer Zeitumstellung) nach „heute“ liegt
         val to = maxOf(data.today, recordDates.maxOrNull() ?: data.today)
-        val input = AnalysisInput(s, data.occurrences, data.episodes, data.medications, data.gad, from, to, events = data.events)
+        val input = data.analysisInput(from, to)
         val result = Analytics.analyze(input)
         val pms = Pms.analyze(s, data.occurrences, data.episodes, data.today, from, to)
         val coverage = ExportCoverage.of(data.occurrences, data.episodes, data.periods.map { it.start }, data.intakes.map { it.second }, from, to)
@@ -66,10 +66,14 @@ object DiagnosticExport {
                     })
                 }
             }
-            put("input_medications", ExportJson.medications(data.medications, data.intakes, includeNotes))
+            put("input_medications", ExportJson.medications(data.medications, data.intakes, includeNotes, info = data.intakeInfo))
+            put("input_unrest_fully_recorded_ranges", ExportJson.completeRanges(data.completeRanges))
             put("medication_groups_used_in_analysis", ExportJson.medicationGroups(data.medications))
             put("input_intake_days", JsonArray(data.intakes.sortedWith(compareBy({ it.second }, { it.first })).map { (id, day) ->
-                buildJsonObject { put("date", day.toString()); put("medication_id", id) }
+                buildJsonObject {
+                    put("date", day.toString()); put("medication_id", id)
+                    data.intakeInfo[id to day]?.let { i -> i.minute?.let { put("minute_from_midnight", it) }; i.dose?.let { put("dose", it) } }
+                }
             }))
             putJsonArray("input_entries") {
                 data.entries.sortedBy { it.time }.forEach { e ->
@@ -203,6 +207,9 @@ object DiagnosticExport {
                 }
                 put("calm_days_tracked", result.calmDays)
                 put("unrest_pattern_by_cycle_day", ExportJson.unrestPattern(result.unrestPattern))
+                put("unrest_by_time_of_day", ExportJson.daytime(result.daytime))
+                put("intake_and_next_day_unrest", ExportJson.intakeEffects(result.intakeEffects))
+                put("days_marked_fully_recorded", result.completeDays)
                 put("medication_comparison", ExportJson.comparison(result.compare))
                 putJsonObject("pms_assessment") {
                     put("cycles_assessable", pms.assessed); put("cycles_pms_typical", pms.typical); put("verdict", pms.verdict)

@@ -117,6 +117,10 @@ data class MedPhaseEntity(
     val end: Long?,
     val review: Long?,
     val note: String,
+    /** Wochentage bei wöchentlichem Schema als Bitmaske (Montag = 1, Dienstag = 2, … Sonntag = 64). */
+    @ColumnInfo(defaultValue = "0") val weekdays: Int = 0,
+    /** Ergänzungsmittel (z. B. Vitamin D): Einnahme wird geführt, der Zyklus gilt dadurch nicht als „unter Medikation“. */
+    @ColumnInfo(defaultValue = "0") val supplement: Boolean = false,
 )
 
 @Serializable
@@ -125,7 +129,29 @@ data class MedPhaseEntity(
     primaryKeys = ["phaseId", "day"],
     foreignKeys = [ForeignKey(MedPhaseEntity::class, ["id"], ["phaseId"], onDelete = ForeignKey.CASCADE)],
 )
-data class IntakeEntity(val phaseId: Long, val day: Long, val taken: Boolean)
+data class IntakeEntity(
+    val phaseId: Long,
+    /** Tag, zu dem die Einnahme laut Schema gehört. */
+    val day: Long,
+    val taken: Boolean,
+    /** Uhrzeit der Einnahme in Minuten ab Mitternacht dieses Tages; ab 1440 = nach Mitternacht (Folgetag). Null = unbekannt. */
+    val minute: Int? = null,
+    /** Abweichende Dosis an diesem Tag; null = Dosis der Phase. */
+    val dose: String? = null,
+)
+
+/**
+ * Zeitraum, in dem jede Unruhe eingetragen wurde – Tage ohne Eintrag gelten darin als ruhig.
+ * Macht nachgetragene Monate mit täglich erfassten vergleichbar.
+ */
+@Serializable
+@Entity(tableName = "complete_ranges")
+data class CompleteRangeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val start: Long,
+    val end: Long,
+    val note: String = "",
+)
 
 @Serializable
 @Entity(tableName = "gad")

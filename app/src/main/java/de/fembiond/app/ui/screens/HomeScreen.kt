@@ -195,6 +195,7 @@ fun HomeScreen(vm: AppViewModel, data: AppData, nav: NavController) {
                             onPrev = if (d > 1) ({ selectedDay = d - 1 }) else null,
                             onNext = if (d < ringTotal) ({ selectedDay = d + 1 }) else null,
                             onIntake = { day, taken -> vm.run { setIntake(day, taken) } },
+                            onIntakeDetails = { day, min, dose -> vm.run { setIntakeDetails(day, min, dose) } },
                         ) { selectedDay = null }
                     }
                 }
@@ -257,8 +258,8 @@ fun HomeScreen(vm: AppViewModel, data: AppData, nav: NavController) {
         }
 
         // Medikation: täglicher Handgriff, deshalb weit oben und immer an derselben Stelle
-        de.fembiond.app.domain.IntakePlan.overviews(data.medications, s, data.intakes, today).forEach { o ->
-            IntakeCard(o, today) { day, taken -> vm.run { setIntake(day, taken) } }
+        de.fembiond.app.domain.IntakePlan.overviews(data.medications, s, data.intakes, today, info = data.intakeInfo).forEach { o ->
+            IntakeCard(o, today, onDetails = { day, min, dose -> vm.run { setIntakeDetails(day, min, dose) } }) { day, taken -> vm.run { setIntake(day, taken) } }
         }
 
         // „Heute wichtig“: Hinweise als wischbare Karten

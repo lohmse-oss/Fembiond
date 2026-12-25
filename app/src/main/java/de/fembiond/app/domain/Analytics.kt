@@ -15,6 +15,10 @@ data class AnalysisInput(
     val categories: Set<Category> = Category.entries.toSet(),
     val terms: Set<String> = emptySet(),
     val events: List<PlannedEvent> = emptyList(),
+    /** Zeiträume, in denen jede Unruhe eingetragen wurde – Tage ohne Eintrag zählen darin als ruhig. */
+    val unrestComplete: List<CompleteRange> = emptyList(),
+    /** Abgehakte Einnahmen mit Uhrzeit und Dosis, soweit bekannt. */
+    val intakes: List<IntakeRecord> = emptyList(),
 )
 
 data class CycleBar(
@@ -151,6 +155,8 @@ data class PeriodCompare(
     val detail: Boolean = false,
     /** Vergleichsbasis „Ohne Medikation“. */
     val baseline: Boolean = false,
+    /** Tage, für die die Unruhe bekannt ist: Tage mit Einträgen plus als vollständig markierte Zeiträume. */
+    val unrestTrackedDays: Int = trackedDays,
 ) {
     /**
      * Wurden auch ruhige Tage erfasst? Wenn nicht (z. B. nur unruhige Tage aus Notizen nachgetragen), fehlen leichte
@@ -199,6 +205,12 @@ data class AnalysisResult(
     val insights: List<String>,
     /** Wiederkehrende Unruhe-Abschnitte im Zyklus, je Zyklus gezählt. */
     val unrestPattern: UnrestPattern = UnrestPattern(0, 28, emptyList(), emptyList(), null),
+    /** Unruhe nach Tageszeit. */
+    val daytime: UnrestDaytime = UnrestDaytime(),
+    /** Unruhe am Folgetag nach Uhrzeit und Dosis der Einnahme. */
+    val intakeEffects: IntakeEffects = IntakeEffects(),
+    /** Tage im Zeitraum, die über „vollständig erfasst“ als bekannt gelten. */
+    val completeDays: Int = 0,
 )
 
 object Analytics {
@@ -249,6 +261,13 @@ object Analytics {
             series(panics.filter { it.isPanic }).takeIf { it.isNotEmpty() }?.let { termDays[PANIC_LABEL to Category.MIND] = it }
         }
 
+        // Als vollständig markierte Zeiträume: Unruhe ist dort für jeden Tag bekannt, auch ohne Eintrag (= ruhig)
+        val completeDays = if (Category.MIND in input.categories) input.unrestComplete.flatMap { r ->
+            generateSequence(maxOf(r.start, input.from)) { it.plusDays(1) }.takeWhile { !it.isAfter(minOf(r.end, input.to)) }.toList()
+        }.toSet() else emptySet()
+        val unrestWeight: Map<LocalDate, Double> = if (completeDays.isEmpty()) dayWeight else dayWeight + completeDays.associateWith { 1.0 }
+        val unrestDayInfo = if (completeDays.isEmpty()) null else unrestWeight.keys.associateWith { CycleEngine.dayInfo(s, it) }
+
         val dayInfo = dayWeight.keys.associateWith { CycleEngine.dayInfo(s, it) }
         val topTerms = termDays.entries.sortedByDescending { e -> e.value.values.sumOf { it.first } }
 
@@ -257,14 +276,14 @@ object Analytics {
         val phaseRates = phaseRates(topTerms.take(20), dayWeight, dayInfo)
         val drspPairs = drspPairs(s, dayWeight, input.from, input.to)
         val drsp = drsp(topTerms, dayWeight, drspPairs)
-        val unrestByPhase = unrestByPhase(panics, dayWeight, dayInfo, s)
+        val unrestByPhase = unrestByPhase(panics, unrestWeight, unrestDayInfo ?: dayInfo, s)
         val events = input.events.filter { inRange(it.date) }
-        val anticipation = anticipation(events, panics, dayWeight)
+        val anticipation = anticipation(events, panics, unrestWeight)
         val eventTypes = eventTypes(events, panics)
         val eventPhases = eventPhases(events, panics, s)
         val (co, next) = pairs(topTerms.take(25), dayWeight)
         val lifeEffects = events(termDays, dayWeight)
-        val compare = compare(input, dayWeight, allOcc, panics)
+        val compare = compare(input, dayWeight, unrestWeight.keys, allOcc, panics)
         val trends = trends(scaleOcc, panics, input.gad.filter { inRange(it.date) }, dayWeight.keys)
 
         val result = AnalysisResult(
@@ -275,7 +294,7 @@ object Analytics {
             drsp = drsp,
             drspPairs = drspPairs,
             unrestByPhase = unrestByPhase,
-            calmDays = dayWeight.keys.count { d -> panics.none { it.date == d } },
+            calmDays = unrestWeight.keys.count { d -> panics.none { it.date == d } },
             unrestTotal = panics.size,
             panicTotal = panics.count { it.isPanic },
             levelCounts = (1..5).map { l -> panics.count { it.level == l } },
@@ -288,7 +307,10 @@ object Analytics {
             compare = compare,
             trends = trends,
             insights = emptyList(),
-            unrestPattern = UnrestPatterns.analyze(s, panics, dayWeight.keys, input.from, input.to),
+            unrestPattern = UnrestPatterns.analyze(s, panics, unrestWeight.keys, input.from, input.to),
+            daytime = UnrestDaytimes.analyze(panics),
+            intakeEffects = if (Category.MIND in input.categories) IntakeEffectsAnalysis.analyze(input.intakes, input.episodes, input.from, input.to) else IntakeEffects(),
+            completeDays = completeDays.size,
         )
         return result.copy(insights = Insights.build(result, s))
     }
@@ -554,14 +576,17 @@ object Analytics {
     private fun compare(
         input: AnalysisInput,
         dayWeight: Map<LocalDate, Double>,
+        unrestTracked: Set<LocalDate>,
         occ: List<TermOccurrence>,
         panics: List<Episode>,
     ): List<PeriodCompare> {
+        // Ergänzungsmittel gehören nicht in den Vorher/Nachher-Vergleich – sonst gäbe es kaum Tage „ohne Medikation“
+        val medications = input.medications.filter { !it.supplement }
         // Gleiche Behandlung = eine Zeile, egal wie oft und unter welchem Namen sie eingetragen wurde
-        val relevant = MedicationNames.groups(input.medications).filter { g -> dayWeight.keys.any { g.activeOn(it) } }
+        val relevant = MedicationNames.groups(medications).filter { g -> unrestTracked.any { g.activeOn(it) } }
         val main = relevant.filter { !it.isDoseDetail }
         if (main.isEmpty()) return emptyList()
-        val all = MedicationNames.groups(input.medications).filter { !it.isDoseDetail }
+        val all = MedicationNames.groups(medications).filter { !it.isDoseDetail }
         val s = input.summary
         val unrestDays = panics.map { it.date }.toSet()
         val today = input.to
@@ -580,17 +605,20 @@ object Analytics {
             val o = occ.filter { it.date in dset }
             val sleep = o.filter { it.term == ScaleTerms.SLEEP_QUALITY }.mapNotNull { it.intensity }
             val energy = o.filter { it.term == ScaleTerms.ENERGY }.mapNotNull { it.intensity }
-            val eps = panics.filter { it.date in dset }
+            // Unruhe: zusätzlich Tage aus als vollständig markierten Zeiträumen (dort gilt „kein Eintrag = ruhig“)
+            val uDays = unrestTracked.filter(g.pred)
+            val uset = uDays.toSet()
+            val eps = panics.filter { it.date in uset }
             val p = eps.count { it.isPanic }
-            val calm = days.count { it !in unrestDays }
+            val calm = uDays.count { it !in unrestDays }
             // Häufigkeit pro 30 Tage braucht auch ruhige Tage – sonst wären es rechnerisch „30 von 30“
-            val rateOk = days.size >= COMPARE_MIN_DAYS && calm >= MIN_CALM_DAYS
+            val rateOk = uDays.size >= COMPARE_MIN_DAYS && calm >= MIN_CALM_DAYS
             val cyc = s.cycles.filter { c -> c.isComplete && g.pred(c.start) }.map { it.length!! }
             // Je Zyklus gezählt: Zyklen mit Einträgen, abgeschlossen oder fast zu Ende
             val observed = s.cycles.filter { c ->
                 g.cycle(c) && !c.start.isAfter(input.to) && !lastDay(c).isBefore(input.from) &&
                     (c.isComplete || daysBetween(c.start, today) + 1 >= s.baselineLength - 2) &&
-                    dayWeight.keys.any { c.contains(it) }
+                    unrestTracked.any { c.contains(it) }
             }
             val termRates = o.filter { it.term != ScaleTerms.SLEEP_QUALITY && it.term != ScaleTerms.ENERGY }
                 .groupBy { it.term }
@@ -599,18 +627,19 @@ object Analytics {
             PeriodCompare(
                 label = g.label,
                 trackedDays = days.size,
-                unrestPer30 = if (rateOk) eps.size * 30.0 / days.size else null,
+                unrestPer30 = if (rateOk) eps.size * 30.0 / uDays.size else null,
                 meanUnrestLevel = eps.takeIf { it.isNotEmpty() }?.map { it.level }?.average(),
-                panicPer30 = if (rateOk) p * 30.0 / days.size else null,
+                panicPer30 = if (rateOk) p * 30.0 / uDays.size else null,
                 meanSleep = sleep.takeIf { it.isNotEmpty() }?.average(),
                 meanEnergy = energy.takeIf { it.isNotEmpty() }?.average(),
                 medianCycle = cyc.takeIf { it.isNotEmpty() }?.let { median(it) },
                 topTerms = termRates,
                 calmDays = calm,
                 cyclesWithData = observed.size,
-                unrestDaysPerCycle = observed.takeIf { it.isNotEmpty() }?.map { c -> unrestDays.count { c.contains(it) && it in dset } }?.average(),
+                unrestDaysPerCycle = observed.takeIf { it.isNotEmpty() }?.map { c -> unrestDays.count { c.contains(it) && it in uset } }?.average(),
                 detail = g.detail,
                 baseline = g.baseline,
+                unrestTrackedDays = uDays.size,
             )
         }
     }
@@ -665,6 +694,11 @@ object Insights {
         if (s.straw == StrawStage.EARLY || s.straw == StrawStage.LATE) out += s.straw.description
         shortCycles(r, s, out)
         pattern(r, out)
+        r.daytime.peak?.let { p ->
+            out += "Unruhe tritt vor allem ${p.part.adverb} auf (${p.part.range}): ${p.count} von ${r.daytime.known} Episoden mit bekannter Uhrzeit" +
+                (p.meanLevel?.let { ", mittlere Stufe ${de1(it)}" } ?: "") + "."
+        }
+        IntakeEffectsAnalysis.insight(r.intakeEffects)?.let { out += it }
 
         r.drsp.filter { it.significant }.take(3).forEach { d ->
             val change = d.changePercent

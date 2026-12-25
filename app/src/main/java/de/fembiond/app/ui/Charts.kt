@@ -117,8 +117,8 @@ private fun DrawScope.drawAxes(
     }
 }
 
-private fun DrawScope.drawXLabels(area: PlotArea, labels: List<String>, x: (Int) -> Float, tm: TextMeasurer, style: TextStyle) {
-    val idx = xLabelIndices(labels.size)
+private fun DrawScope.drawXLabels(area: PlotArea, labels: List<String>, x: (Int) -> Float, tm: TextMeasurer, style: TextStyle, all: Boolean = false) {
+    val idx = if (all) labels.indices.toList() else xLabelIndices(labels.size)
     idx.forEach { i ->
         val layout = tm.measure(labels[i], style, overflow = TextOverflow.Clip, maxLines = 1)
         val w = layout.size.width
@@ -266,6 +266,8 @@ fun ColumnChart(
     topLabel: String = "",
     unit: (Int) -> String = { "$it" },
     surface: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    /** Jede Säule beschriften – für wenige, benannte Kategorien statt einer Zeitachse. */
+    allLabels: Boolean = false,
 ) {
     val grid = MaterialTheme.colorScheme.outlineVariant
     val ink = MaterialTheme.colorScheme.onSurface
@@ -318,7 +320,7 @@ fun ColumnChart(
                 else if (v.base > 0) column(left, w, y(v.base), area.bottom, c, roundTop = true)
                 else drawLine(ink.copy(alpha = 0.35f), Offset(left, area.bottom), Offset(left + w, area.bottom), strokeWidth = 2.dp.toPx())
             }
-            drawXLabels(area, labels, ::xAt, tm, axisStyle)
+            drawXLabels(area, labels, ::xAt, tm, axisStyle, all = allLabels)
         }
         if (hasTop) ChartLegend(listOf(color to baseLabel, topColor to topLabel))
     }

@@ -59,5 +59,17 @@ class MigrationTest {
         v5.query("SELECT COUNT(*) FROM entry_terms WHERE termId = 3").use { c -> c.moveToFirst(); assertEquals(1, c.getInt(0)) }
         v5.query("SELECT termId FROM synonyms WHERE phrase = 'wallung'").use { c -> c.moveToFirst(); assertEquals(3, c.getInt(0)) }
         v5.query("SELECT category FROM terms WHERE id = 4").use { c -> c.moveToFirst(); assertEquals("BODY", c.getString(0)) }
+        // v6: Uhrzeit/Dosis je Einnahme, Wochentage und Ergänzungsmittel, vollständig erfasste Zeiträume
+        v5.execSQL("INSERT INTO med_phases (id, name, form, dose, schedule, dayFrom, dayTo, start, `end`, review, note) VALUES (7, 'Progesteron', 'oral', '200 mg', 'CYCLIC', 14, 25, 20000, NULL, NULL, '')")
+        v5.execSQL("INSERT INTO intakes (phaseId, day, taken) VALUES (7, 20014, 1)")
+        v5.close()
+        val v6 = helper.runMigrationsAndValidate("test.db", 6, true)
+        v6.query("SELECT taken, minute, dose FROM intakes WHERE phaseId = 7 AND day = 20014").use { c ->
+            assertTrue(c.moveToFirst()); assertEquals(1, c.getInt(0)); assertTrue(c.isNull(1)); assertTrue(c.isNull(2))
+        }
+        v6.query("SELECT schedule, weekdays, supplement FROM med_phases WHERE id = 7").use { c ->
+            assertTrue(c.moveToFirst()); assertEquals("CYCLIC", c.getString(0)); assertEquals(0, c.getInt(1)); assertEquals(0, c.getInt(2))
+        }
+        v6.query("SELECT COUNT(*) FROM complete_ranges").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
     }
 }

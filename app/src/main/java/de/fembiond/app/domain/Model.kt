@@ -73,7 +73,22 @@ data class PeriodRecord(
     val backfilled: Boolean = false,
 )
 
-enum class ScheduleType { CYCLIC, CONTINUOUS }
+val WEEKDAY_SHORT = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+
+/** Einnahmeschema: an Zyklustagen, täglich, an festen Wochentagen oder nur bei Bedarf. */
+enum class ScheduleType { CYCLIC, CONTINUOUS, WEEKLY, AS_NEEDED }
+
+/** Uhrzeit und Dosis einer abgehakten Einnahme. [minute] ab Mitternacht des Einnahmetags, ab 1440 = nach Mitternacht. */
+data class IntakeInfo(val minute: Int? = null, val dose: String? = null) {
+    val afterMidnight: Boolean get() = minute != null && minute >= 1440
+    fun timeLabel(): String? = minute?.let { "%02d:%02d".format((it % 1440) / 60, it % 60) + if (it >= 1440) " (nach Mitternacht)" else "" }
+}
+
+/** Zeitraum, in dem jede Unruhe eingetragen wurde – Tage ohne Eintrag gelten darin als ruhig. */
+data class CompleteRange(val id: Long = 0, val start: LocalDate, val end: LocalDate, val note: String = "") {
+    fun contains(date: LocalDate): Boolean = !date.isBefore(start) && !date.isAfter(end)
+    val days: Int get() = (end.toEpochDay() - start.toEpochDay()).toInt() + 1
+}
 
 data class MedicationPhase(
     val id: Long = 0,
@@ -87,12 +102,18 @@ data class MedicationPhase(
     val end: LocalDate? = null,
     val reviewDate: LocalDate? = null,
     val note: String = "",
+    /** Einnahmetage bei wöchentlichem Schema. */
+    val weekdays: Set<java.time.DayOfWeek> = emptySet(),
+    /** Ergänzungsmittel: Einnahme wird geführt, zählt aber nicht als Medikation für Zyklus und Vorher/Nachher-Vergleich. */
+    val supplement: Boolean = false,
 ) {
     fun activeOn(date: LocalDate): Boolean = !date.isBefore(start) && (end == null || !date.isAfter(end))
 
     fun scheduleLabel(): String = when (schedule) {
         ScheduleType.CONTINUOUS -> "durchgehend"
         ScheduleType.CYCLIC -> "Zyklustag $cycleDayFrom–$cycleDayTo"
+        ScheduleType.WEEKLY -> if (weekdays.isEmpty()) "wöchentlich" else "jeden " + weekdays.sorted().joinToString(", ") { WEEKDAY_SHORT[it.value - 1] }
+        ScheduleType.AS_NEEDED -> "bei Bedarf"
     }
 
     fun displayName(): String = listOf(name, form, dose).filter { it.isNotBlank() }.joinToString(" · ")

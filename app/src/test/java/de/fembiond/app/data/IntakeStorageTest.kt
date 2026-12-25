@@ -61,4 +61,48 @@ class IntakeStorageTest {
         assertEquals(setOf(b to 108L, b to 109L, b to 110L), taken())
         assertEquals(1, dao.allMedPhases().size)
     }
+
+    @Test
+    fun timeAndDoseAreStoredAndSurviveMerging() = runBlocking {
+        val dao = db.dao()
+        val a = dao.upsertMedPhase(phase("Progesteron", 100, 109))
+        val b = dao.upsertMedPhase(phase("Famenita", 110, null))
+        // 00:20 Uhr nach Mitternacht, zum Abend von Tag 108 gehörend, mit reduzierter Dosis
+        dao.upsertIntake(IntakeEntity(a, 108, true, minute = 1460, dose = "100 mg"))
+        dao.upsertIntake(IntakeEntity(b, 110, true, minute = 22 * 60))
+        assertEquals(IntakeEntity(a, 108, true, 1460, "100 mg"), dao.intake(a, 108))
+        dao.mergeMedPhases(phase("Famenita", 100, null).copy(id = b), listOf(a))
+        assertEquals(IntakeEntity(b, 108, true, 1460, "100 mg"), dao.intake(b, 108))
+        assertEquals(22 * 60, dao.intake(b, 110)!!.minute)
+    }
+
+    @Test
+    fun weeklyScheduleAndSupplementFlagAreStored() = runBlocking {
+        val dao = db.dao()
+        val id = dao.upsertMedPhase(phase("Vitamin D", 100, null).copy(schedule = "WEEKLY", dayFrom = null, dayTo = null, weekdays = 64, supplement = true))
+        val stored = dao.allMedPhases().single { it.id == id }
+        assertEquals(64, stored.weekdays)
+        assertEquals(true, stored.supplement)
+    }
+
+    @Test
+    fun completeRangesCanBeAddedAndRemoved() = runBlocking {
+        val dao = db.dao()
+        val id = dao.upsertCompleteRange(CompleteRangeEntity(start = 100, end = 190))
+        assertEquals(listOf(CompleteRangeEntity(id, 100, 190, "")), dao.allCompleteRanges())
+        dao.deleteCompleteRange(id)
+        assertEquals(emptyList<CompleteRangeEntity>(), dao.allCompleteRanges())
+    }
+
+    @Test
+    fun olderBackupsWithoutTheNewFieldsStillLoad() {
+        val old = """{"version":2,"periods":[],"terms":[],"synonyms":[],"entries":[],"entryTerms":[],"panics":[],"panicTerms":[],
+            "meds":[{"id":1,"name":"Progesteron","form":"oral","dose":"200 mg","schedule":"CYCLIC","dayFrom":14,"dayTo":25,"start":100,"end":null,"review":null,"note":""}],
+            "intakes":[{"phaseId":1,"day":105,"taken":true}],"gad":[]}"""
+        val b = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(BackupData.serializer(), old)
+        assertEquals(IntakeEntity(1, 105, true, null, null), b.intakes.single())
+        assertEquals(0, b.meds.single().weekdays)
+        assertEquals(false, b.meds.single().supplement)
+        assertEquals(emptyList<CompleteRangeEntity>(), b.completeRanges)
+    }
 }

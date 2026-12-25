@@ -112,6 +112,44 @@ fun HistoryScreen(vm: AppViewModel, data: AppData, nav: NavController) {
     Screen(title = "Historie & Perioden", nav = nav) {
         HistoryEditor(vm, data)
         PanicBackfill(vm, data)
+        CompleteRangesCard(vm, data)
+    }
+}
+
+/**
+ * Zeiträume, in denen jede Unruhe eingetragen wurde. Tage ohne Eintrag zählen darin als ruhig –
+ * so werden nachgetragene Monate mit täglich erfassten vergleichbar.
+ */
+@Composable
+fun CompleteRangesCard(vm: AppViewModel, data: AppData) {
+    var input by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    SectionCard(title = "Unruhe vollständig erfasst", icon = Icons.Rounded.History) {
+        Text("Hast du in einem früheren Zeitraum jede Unruhe notiert – z. B. aus einem Kalender oder Tagebuch nachgetragen? Dann markiere ihn hier.", style = MaterialTheme.typography.bodyMedium)
+        HintText("Tage ohne Eintrag zählen in diesem Zeitraum als ruhig. Erst damit lässt sich die Häufigkeit der Unruhe vor und nach einer Behandlung fair vergleichen. Das gilt nur für Unruhe – nicht für Schlaf oder andere Beschwerden.")
+        OutlinedTextField(input, { input = it; error = null }, label = { Text("Zeitraum, z. B. 1.9.–18.11.") }, isError = error != null, singleLine = true,
+            supportingText = error?.let { e -> { Text(e) } }, modifier = Modifier.fillMaxWidth())
+        Button(onClick = {
+            val r = de.fembiond.app.domain.DateInput.parseSpan(input, data.today)
+            val end = r?.second
+            when {
+                r == null || end == null -> error = "Bitte Anfang und Ende angeben, z. B. 1.9.–18.11."
+                end.isBefore(r.first) -> error = "Das Ende liegt vor dem Anfang."
+                end.isAfter(data.today) -> error = "Der Zeitraum darf nicht in der Zukunft enden."
+                else -> { vm.run { saveCompleteRange(de.fembiond.app.domain.CompleteRange(start = r.first, end = end)) }; input = "" }
+            }
+        }) { Text("Zeitraum markieren") }
+        data.completeRanges.forEach { r ->
+            val unrest = data.episodes.map { it.date }.filter { r.contains(it) }.distinct().size
+            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("${r.start.short()} – ${r.end.short()}", style = MaterialTheme.typography.titleSmall)
+                    HintText("${r.days} Tage · $unrest mit Unruhe · ${r.days - unrest} gelten als ruhig")
+                }
+                TextButton(onClick = { vm.run { deleteCompleteRange(r.id) } }) { Text("Entfernen") }
+            }
+        }
     }
 }
 

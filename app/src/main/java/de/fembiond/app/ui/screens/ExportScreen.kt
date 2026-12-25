@@ -73,7 +73,7 @@ fun ExportScreen(vm: AppViewModel, data: AppData, nav: NavController) {
     var range by remember { mutableStateOf<RangeOption>(RangeOption.All) }
     var categories by remember { mutableStateOf(Category.entries.toSet()) }
     val (from, to) = range.range(data)
-    val input = AnalysisInput(data.summary, data.occurrences, data.episodes, data.medications, data.gad, from, to, categories, events = data.events)
+    val input = data.analysisInput(from, to, categories)
     val result = remember(data, from, to, categories) { Analytics.analyze(input) }
 
     var includeNotes by remember { mutableStateOf(false) }

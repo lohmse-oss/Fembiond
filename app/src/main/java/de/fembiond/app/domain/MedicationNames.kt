@@ -169,7 +169,7 @@ object MedicationNames {
     /** Dosis der Phase: das Dosisfeld, sonst eine Angabe aus dem Namen. */
     fun dose(m: MedicationPhase): String = cleanDose(m.dose).ifBlank { parse(m.name).doseInName.orEmpty() }
 
-    private fun scheduleKey(m: MedicationPhase) = "${m.schedule}:${m.cycleDayFrom}-${m.cycleDayTo}"
+    private fun scheduleKey(m: MedicationPhase) = "${m.schedule}:${m.cycleDayFrom}-${m.cycleDayTo}:${m.weekdays.sorted()}"
     private fun MedicationPhase.isValid() = end == null || !end.isBefore(start)
 
     /** Zwischen zwei Einnahmezyklen liegt eine Pause – sie gehört bei zyklischer Einnahme zur Behandlungszeit. */

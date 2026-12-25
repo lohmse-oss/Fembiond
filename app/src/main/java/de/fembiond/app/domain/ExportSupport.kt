@@ -156,7 +156,10 @@ object ExportJson {
     fun r2(v: Double) = (v * 100).roundToInt() / 100.0
     private fun JsonObjectBuilder.num(key: String, v: Double?) { if (v == null) put(key, JsonNull) else put(key, r1(v)) }
 
-    fun medications(medications: List<MedicationPhase>, intakes: Set<Pair<Long, LocalDate>>, includeNotes: Boolean, inRange: (LocalDate) -> Boolean = { true }): JsonArray =
+    fun medications(
+        medications: List<MedicationPhase>, intakes: Set<Pair<Long, LocalDate>>, includeNotes: Boolean, inRange: (LocalDate) -> Boolean = { true },
+        info: Map<Pair<Long, LocalDate>, IntakeInfo> = emptyMap(),
+    ): JsonArray =
         JsonArray(medications.sortedBy { it.start }.map { m ->
             val name = MedicationNames.parse(m.name)
             buildJsonObject {
@@ -165,14 +168,52 @@ object ExportJson {
                 name.brand?.let { put("brand", it) }
                 put("form", m.form); put("dose", m.dose); put("schedule", m.schedule.name)
                 m.cycleDayFrom?.let { put("cycle_day_from", it) }; m.cycleDayTo?.let { put("cycle_day_to", it) }
+                if (m.weekdays.isNotEmpty()) put("weekdays", JsonArray(m.weekdays.sorted().map { JsonPrimitive(it.name) }))
+                put("is_supplement", m.supplement)
                 put("start", m.start.toString())
                 put("end", m.end?.toString()?.let(::JsonPrimitive) ?: JsonNull)
                 put("ongoing", m.end == null)
                 m.reviewDate?.let { put("review_date", it.toString()) }
                 if (includeNotes && m.note.isNotBlank()) put("note", m.note)
                 put("intake_days_checked", JsonArray(intakes.filter { it.first == m.id && inRange(it.second) }.map { it.second }.sorted().map { JsonPrimitive(it.toString()) }))
+                // nur Einnahmen, zu denen Uhrzeit oder abweichende Dosis notiert ist
+                val detailed = info.filterKeys { it.first == m.id && inRange(it.second) }.toSortedMap(compareBy { it.second })
+                if (detailed.isNotEmpty()) put("intake_details", JsonArray(detailed.map { (k, i) ->
+                    buildJsonObject {
+                        put("date", k.second.toString())
+                        i.minute?.let { put("time", IntakeTime.format(it)); put("after_midnight", it >= 1440) }
+                        i.dose?.let { put("dose", it) }
+                    }
+                }))
             }
         })
+
+    fun daytime(d: UnrestDaytime): JsonObject = buildJsonObject {
+        put("episodes_with_known_time", d.known); put("episodes_time_unknown", d.unknown)
+        put("parts", JsonArray(d.parts.map { p ->
+            buildJsonObject {
+                put("part", p.part.name); put("hours", p.part.range); put("episodes", p.count); put("panic_attacks", p.panic)
+                put("mean_level", p.meanLevel?.let { JsonPrimitive(Math.round(it * 10) / 10.0) } ?: JsonNull)
+            }
+        }))
+        put("peak", d.peak?.let { JsonPrimitive(it.part.name) } ?: JsonNull)
+    }
+
+    fun intakeEffects(e: IntakeEffects): JsonObject = buildJsonObject {
+        fun rows(l: List<IntakeEffectRow>) = JsonArray(l.map { r ->
+            buildJsonObject {
+                put("group", r.label); put("intakes", r.intakes); put("next_day_with_unrest", r.nextDayUnrest)
+                put("mean_max_level_next_day", r.meanMaxLevel?.let { JsonPrimitive(Math.round(it * 10) / 10.0) } ?: JsonNull)
+            }
+        })
+        put("intakes_evaluated", e.total); put("intakes_with_time", e.withTime)
+        put("by_time", rows(e.byTime)); put("by_dose", rows(e.byDose))
+        put("note", "Je Einnahme: Unruhe am Folgetag ja/nein. Nicht um Zyklustag oder andere Einflüsse bereinigt; unter 4 Einnahmen je Gruppe nicht aussagekräftig.")
+    }
+
+    fun completeRanges(ranges: List<CompleteRange>): JsonArray = JsonArray(ranges.sortedBy { it.start }.map { r ->
+        buildJsonObject { put("start", r.start.toString()); put("end", r.end.toString()); put("days", r.days) }
+    })
 
     /** Gleiche Behandlung zusammengefasst – so rechnet die Auswertung. */
     fun medicationGroups(medications: List<MedicationPhase>): JsonArray =

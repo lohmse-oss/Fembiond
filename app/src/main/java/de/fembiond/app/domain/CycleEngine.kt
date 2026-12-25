@@ -109,6 +109,8 @@ object CycleEngine {
         typicalCycle: Int = 28,
         typicalPeriod: Int = 5,
     ): CycleSummary {
+        // Ergänzungsmittel (Vitamin D, Magnesium …) machen einen Zyklus nicht zu einem „unter Medikation“
+        @Suppress("NAME_SHADOWING") val medications = medications.filter { !it.supplement }
         val sorted = periods.sortedBy { it.start }.distinctBy { it.start }
         if (sorted.isEmpty()) {
             return CycleSummary(emptyList(), typicalCycle, 0.0, typicalPeriod, 0, StrawStage.INSUFFICIENT, null)
@@ -275,9 +277,15 @@ object CycleEngine {
     /** Ist an diesem Datum laut Schema eine Einnahme vorgesehen? */
     fun intakeDue(phase: MedicationPhase, summary: CycleSummary, date: LocalDate): Boolean {
         if (!phase.activeOn(date)) return false
-        if (phase.schedule == ScheduleType.CONTINUOUS) return true
-        val info = dayInfo(summary, date) ?: return false
-        return info.cycleDay in (phase.cycleDayFrom ?: 0)..(phase.cycleDayTo ?: 0)
+        return when (phase.schedule) {
+            ScheduleType.CONTINUOUS -> true
+            ScheduleType.WEEKLY -> date.dayOfWeek in phase.weekdays
+            ScheduleType.AS_NEEDED -> false
+            ScheduleType.CYCLIC -> {
+                val info = dayInfo(summary, date) ?: return false
+                info.cycleDay in (phase.cycleDayFrom ?: 0)..(phase.cycleDayTo ?: 0)
+            }
+        }
     }
 }
 

@@ -207,14 +207,17 @@ fun PanicBackfill(vm: AppViewModel, data: AppData) {
     var input by remember { mutableStateOf("") }
     var intensity by remember { mutableStateOf<Int?>(5) }
     var error by remember { mutableStateOf(false) }
+    var part by remember { mutableStateOf<de.fembiond.app.domain.DayPart?>(null) }
     SectionCard(title = "Bekannte Unruhe / Panikattacken nachtragen", icon = Icons.Rounded.MonitorHeart) {
         OutlinedTextField(input, { input = it; error = false }, label = { Text("Datum, z. B. 12.10.") }, isError = error, singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Stufe: 1 leicht · 2 spürbar · 3 stark · 4 sehr stark · 5 Panikattacke", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         IntensitySelector(intensity, { intensity = it })
+        Text("Tageszeit, falls bekannt:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        DayPartChips(part, { part = it })
         OutlinedButton(onClick = {
             val d = DateInput.parseRange(input, data.today)?.first
             if (d == null) error = true else {
-                vm.run { saveEpisode(d.atTime(12, 0), null, intensity ?: 3, emptyList(), emptyList(), emptyList(), "", backfilled = true) }
+                vm.run { saveEpisode(backfillTime(d, part), null, intensity ?: 3, emptyList(), emptyList(), emptyList(), "", backfilled = true) }
                 input = ""
             }
         }) { Text("Nachtragen") }

@@ -14,6 +14,11 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import de.fembiond.app.domain.IntakeTime
 import de.fembiond.app.ui.dm
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
@@ -29,6 +34,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -104,6 +110,7 @@ fun DayPeek(
     data: AppData, date: LocalDate, cycleDay: Int, nav: NavController,
     onPrev: (() -> Unit)? = null, onNext: (() -> Unit)? = null,
     onIntake: ((IntakeDay, Boolean) -> Unit)? = null,
+    onIntakeDetails: ((IntakeDay, Int?, String?) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val pc = LocalPhaseColors.current
@@ -139,7 +146,9 @@ fun DayPeek(
             }
             // Einnahme direkt hier abhaken oder nachtragen – der Haken gilt für den angezeigten Tag
             if (onIntake != null && !date.isAfter(data.today)) {
-                IntakePlan.dueOn(data.medications, data.summary, data.intakes, date).forEach { d -> IntakeCheckRow(d, data.today) { onIntake(d, it) } }
+                IntakePlan.dueOn(data.medications, data.summary, data.intakes, date, data.intakeInfo).forEach { d ->
+                    IntakeCheckRow(d, data.today, onDetails = onIntakeDetails?.let { f -> { min, dose -> f(d, min, dose) } }) { onIntake(d, it) }
+                }
             }
             events.forEach { HintText("Ereignis: ${it.displayName}") }
             if (terms.isNotEmpty()) ChipFlow { terms.forEach { TermChip(it, false, null, {}) } }
@@ -160,19 +169,75 @@ fun DayPeek(
 
 /** Eine Zeile „Einnahme am … abgehakt“ – die ganze Zeile ist antippbar, das Datum steht immer dabei. */
 @Composable
-fun IntakeCheckRow(day: IntakeDay, today: LocalDate, showName: Boolean = true, onChange: (Boolean) -> Unit) {
+fun IntakeCheckRow(
+    day: IntakeDay,
+    today: LocalDate,
+    showName: Boolean = true,
+    /** Uhrzeit (Minuten, ab 1440 = nach Mitternacht) und Dosis speichern. Ohne diesen Parameter gibt es nur den Haken. */
+    onDetails: ((Int?, String?) -> Unit)? = null,
+    onChange: (Boolean) -> Unit,
+) {
     val whenText = when (java.time.temporal.ChronoUnit.DAYS.between(today, day.date)) { 0L -> "Heute"; -1L -> "Gestern"; else -> "Am ${day.date.weekdayShort()}" }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .toggleable(day.taken, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 48.dp).padding(end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = day.taken, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-        Column {
-            Text(if (day.taken) "$whenText eingenommen" else "$whenText noch offen", style = MaterialTheme.typography.bodyLarge)
-            if (showName) Text(day.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var details by remember { mutableStateOf(false) }
+    Column {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .toggleable(day.taken, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 48.dp).padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = day.taken, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+            Column {
+                Text(when { day.taken -> "$whenText eingenommen"; day.due -> "$whenText noch offen"; else -> "$whenText bei Bedarf genommen?" }, style = MaterialTheme.typography.bodyLarge)
+                if (showName) Text(day.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (day.taken && onDetails != null) {
+            val info = day.info
+            val known = listOfNotNull(info?.minute?.let { IntakeTime.format(it) + " Uhr" + if (it >= 1440) " (nach Mitternacht)" else "" }, info?.dose).joinToString(" · ")
+            // eigene Zeile unter dem Haken: bleibt auch auf schmalen Displays lesbar
+            TextButton(onClick = { details = true }, modifier = Modifier.padding(start = 36.dp)
+                .semantics { contentDescription = if (known.isBlank()) "Uhrzeit und Dosis der Einnahme ergänzen" else "Einnahme $known – ändern" }) {
+                Icon(Icons.Rounded.Schedule, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                Text(known.ifBlank { "Uhrzeit ergänzen" })
+            }
         }
     }
+    if (details && onDetails != null) IntakeDetailDialog(day, onDismiss = { details = false }) { minute, dose -> onDetails(minute, dose); details = false }
+}
+
+/** Uhrzeit und Dosis einer Einnahme festhalten – für die Frage, ob späte Einnahme oder Dosis mit Unruhe am Folgetag zusammenhängt. */
+@Composable
+fun IntakeDetailDialog(day: IntakeDay, onDismiss: () -> Unit, onSave: (Int?, String?) -> Unit) {
+    var time by remember { mutableStateOf(day.info?.minute?.let(IntakeTime::format).orEmpty()) }
+    val options = remember(day) { day.phase?.let { IntakeTime.doseOptions(de.fembiond.app.domain.MedicationNames.dose(it)) }.orEmpty() }
+    var dose by remember { mutableStateOf(day.info?.dose.orEmpty()) }
+    val parsed = IntakeTime.parse(time)
+    val invalid = time.isNotBlank() && parsed == null
+    val minute = parsed?.let(IntakeTime::withMidnight)
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Einnahme am ${day.date.weekdayShort()}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(day.label, style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(time, { time = it }, label = { Text("Uhrzeit, z. B. 22:30") }, singleLine = true, isError = invalid, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    supportingText = {
+                        Text(when {
+                            invalid -> "Uhrzeit nicht erkannt"
+                            minute != null && minute >= 1440 -> "Nach Mitternacht – zählt zur Einnahme vom ${day.date.weekdayShort()}"
+                            else -> "Leer lassen, wenn du es nicht mehr weißt"
+                        })
+                    })
+                ChipFlow { listOf("20:00", "21:00", "22:00", "23:00", "00:30").forEach { t -> FilterChip(time == t, { time = if (time == t) "" else t }, { Text(t) }) } }
+                OutlinedTextField(dose, { dose = it }, label = { Text("Dosis an diesem Tag (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("Nur nötig, wenn sie vom üblichen Schema abweicht") })
+                if (options.size > 1) ChipFlow { options.forEach { o -> FilterChip(dose == o, { dose = if (dose == o) "" else o }, { Text(o) }) } }
+            }
+        },
+        confirmButton = { TextButton(enabled = !invalid, onClick = { onSave(minute, dose.trim().ifBlank { null }) }) { Text("Speichern") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
 }
 
 /**
@@ -180,13 +245,13 @@ fun IntakeCheckRow(day: IntakeDay, today: LocalDate, showName: Boolean = true, o
  * Jeder Tag der Woche ist antippbar – so lässt sich eine vergessene Einnahme ohne Umweg nachtragen.
  */
 @Composable
-fun IntakeCard(o: IntakeOverview, today: LocalDate, onSet: (IntakeDay, Boolean) -> Unit) {
+fun IntakeCard(o: IntakeOverview, today: LocalDate, onDetails: ((IntakeDay, Int?, String?) -> Unit)? = null, onSet: (IntakeDay, Boolean) -> Unit) {
     val m = o.current
     SectionCard(title = m.displayName(), icon = Icons.Rounded.Medication) {
-        if (o.today.due) IntakeCheckRow(o.today, today, showName = false) { onSet(o.today, it) }
+        if (o.today.loggable) IntakeCheckRow(o.today, today, showName = false, onDetails = onDetails?.let { f -> { min, dose -> f(o.today, min, dose) } }) { onSet(o.today, it) }
         else HintText("Heute keine Einnahme laut Schema (${m.scheduleLabel()}).")
 
-        if (o.days.dropLast(1).any { it.due || it.taken }) {
+        if (o.days.dropLast(1).any { it.due || it.taken } || m.schedule == de.fembiond.app.domain.ScheduleType.AS_NEEDED) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 o.days.forEach { d -> IntakeDayCell(d, d.date == today, Modifier.weight(1f)) { onSet(d, it) } }
             }
@@ -195,7 +260,9 @@ fun IntakeCard(o: IntakeOverview, today: LocalDate, onSet: (IntakeDay, Boolean) 
             else {
                 HintText("Noch offen: ${open.joinToString { it.date.weekdayShort() }} – Tag antippen zum Nachtragen.")
                 open.lastOrNull { it.date == today.minusDays(1) }?.let { y ->
-                    FilledTonalButton(onClick = { onSet(y, true) }) { Text("Gestern eingenommen") }
+                    // kurz nach Mitternacht: Die Einnahme gehört noch zum Vorabend, die Uhrzeit wird mit festgehalten
+                    val late = java.time.LocalTime.now().hour < IntakeTime.LATE_UNTIL_HOUR
+                    FilledTonalButton(onClick = { onSet(y, true) }) { Text(if (late) "Für gestern Abend: jetzt eingenommen" else "Gestern eingenommen") }
                 }
             }
         }
@@ -209,10 +276,10 @@ fun IntakeCard(o: IntakeOverview, today: LocalDate, onSet: (IntakeDay, Boolean) 
 @Composable
 private fun IntakeDayCell(d: IntakeDay, isToday: Boolean, modifier: Modifier, onChange: (Boolean) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val state = when { d.taken -> "eingenommen"; d.due -> "offen"; else -> "keine Einnahme vorgesehen" }
+    val state = when { d.taken -> "eingenommen" + d.info?.minute?.let { " um ${IntakeTime.format(it)} Uhr" }.orEmpty(); d.due -> "offen"; d.loggable -> "bei Bedarf, nicht genommen"; else -> "keine Einnahme vorgesehen" }
     Column(
         modifier.clip(RoundedCornerShape(12.dp))
-            .then(if (d.due || d.taken) Modifier.toggleable(d.taken, role = Role.Checkbox, onValueChange = onChange) else Modifier)
+            .then(if (d.loggable) Modifier.toggleable(d.taken, role = Role.Checkbox, onValueChange = onChange) else Modifier)
             .semantics(mergeDescendants = true) { contentDescription = "${d.date.weekdayLong()}: $state" }
             .heightIn(min = 64.dp).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -223,13 +290,15 @@ private fun IntakeDayCell(d: IntakeDay, isToday: Boolean, modifier: Modifier, on
             Modifier.size(28.dp).then(when {
                 d.taken -> Modifier.background(scheme.primary, CircleShape)
                 d.due -> Modifier.border(2.dp, scheme.primary, CircleShape)
+                // bei Bedarf: antippbar, aber nicht fällig
+                d.loggable -> Modifier.border(1.dp, scheme.outline, CircleShape)
                 else -> Modifier
             }),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 d.taken -> Icon(Icons.Rounded.Check, null, tint = scheme.onPrimary, modifier = Modifier.size(18.dp))
-                !d.due -> Box(Modifier.size(6.dp).background(scheme.outlineVariant, CircleShape))
+                !d.loggable -> Box(Modifier.size(6.dp).background(scheme.outlineVariant, CircleShape))
             }
         }
         Text("${d.date.dayOfMonth}.", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
@@ -378,7 +447,7 @@ fun todayItems(data: AppData, nav: NavController): List<TodayItem> {
     if (data.mrsDue && data.occurrences.size > 3)
         out += TodayItem("mrs", Icons.Rounded.LocalFireDepartment, "Menopause-Fragebogen (MRS)", "11 kurze Fragen zu Beschwerden – alle 4 Wochen für den Verlauf.", "Ausfüllen") { nav.navigate(Routes.MRS) }
     val insight = de.fembiond.app.domain.Analytics.analyze(
-        de.fembiond.app.domain.AnalysisInput(s, data.occurrences, data.episodes, data.medications, data.gad, today.minusDays(120), today, events = data.events)
+        data.analysisInput(today.minusDays(120), today)
     ).insights.firstOrNull { !it.startsWith("Bisher gibt es") && !it.startsWith("Der übliche Zyklus") && !it.contains("STRAW") }
     if (insight != null) out += TodayItem("insight", Icons.Rounded.AutoAwesome, "Erkenntnis", insight, "Auswertung") { nav.navigate(Routes.ANALYSIS) }
     if (data.entries.size < 5) out += TodayItem("new", Icons.Rounded.Info, "Neu hier?", "Die Anleitung erklärt in wenigen Minuten Eingabe, Unruhe-Stufen, Ereignisse und Auswertung.", "Anleitung") { nav.navigate(Routes.guide("start")) }

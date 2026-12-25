@@ -314,7 +314,10 @@ fun NewTermDialog(
     onUnhide: ((de.fembiond.app.data.TermInfo) -> Unit)? = null,
 ) {
     var label by remember { mutableStateOf(initial.replaceFirstChar { it.uppercase() }) }
-    var cat by remember { mutableStateOf(if (initialCategory in categories) initialCategory else categories.first()) }
+    // Kategorie: Vorschlag aus dem Wort (z. B. „…schmerzen“ → Körper), bis selbst eine gewählt wird
+    var chosen by remember { mutableStateOf<Category?>(null) }
+    val guess = remember(label, categories) { de.fembiond.app.domain.CategoryGuess.guess(label, categories) }
+    val cat = chosen ?: guess?.first ?: if (initialCategory in categories) initialCategory else categories.first()
     // Prüfung auf Doppelte über alle angebotenen Kategorien (Psyche und Körper gemeinsam)
     val pool = data.terms.filter { it.category in categories && it.label != de.fembiond.app.domain.ScaleTerms.SLEEP_QUALITY && it.label != de.fembiond.app.domain.ScaleTerms.ENERGY }
     val synonyms = de.fembiond.app.domain.Lexicon.entries.filter { it.category in categories }.flatMap { e -> e.synonyms.map { Triple(it, e.label, e.category) } }
@@ -327,7 +330,7 @@ fun NewTermDialog(
         if (t.hidden) onUnhide?.invoke(t)
         if (onMap != null && initial.isNotBlank()) onMap(t.label, t.category) else onNew(t.label, t.category)
     }
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial.isBlank()) "Eigener Begriff" else "„$initial“ zuordnen") },
         text = {
@@ -358,9 +361,10 @@ fun NewTermDialog(
                 Text("Kategorie", style = MaterialTheme.typography.labelLarge)
                 ChipFlow {
                     categories.forEach { c ->
-                        FilterChip(selected = cat == c, onClick = { cat = c }, label = { Text(c.shortLabel) }, leadingIcon = { Icon(c.icon(), null, Modifier.size(16.dp)) })
+                        FilterChip(selected = cat == c, onClick = { chosen = c }, label = { Text(c.shortLabel) }, leadingIcon = { Icon(c.icon(), null, Modifier.size(16.dp)) })
                     }
                 }
+                if (chosen == null && guess != null && categories.size > 1) HintText("Vorschlag: ${guess.first.label} – passt das nicht, einfach eine andere Kategorie antippen.")
                 if (onMap != null && initial.isNotBlank()) {
                     Text("… oder bedeutet dasselbe wie:", style = MaterialTheme.typography.labelLarge)
                     ChipFlow {

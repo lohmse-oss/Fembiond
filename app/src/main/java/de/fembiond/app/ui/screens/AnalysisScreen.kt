@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.rounded.Hub
@@ -247,9 +248,59 @@ fun UnrestPatternCard(p: UnrestPattern) {
     }
 }
 
+/** Unruhe nach Tageszeit – nur Episoden, deren Uhrzeit oder Tageszeit bekannt ist. */
+@Composable
+fun UnrestDaytimeCard(d: de.fembiond.app.domain.UnrestDaytime) {
+    if (d.known < 3) return
+    SectionCard(title = "Unruhe nach Tageszeit", icon = Icons.Rounded.Schedule) {
+        d.peak?.let { p ->
+            Text("${p.count} von ${d.known} Episoden ${p.part.adverb} (${p.part.range})", style = MaterialTheme.typography.titleSmall)
+        }
+        val panic = d.parts.any { it.panic > 0 }
+        ColumnChart(
+            values = d.parts.map { ColumnValue(it.count - it.panic, it.panic) },
+            labels = d.parts.map { it.short },
+            color = chartColors().unrest,
+            title = "Episoden je Tageszeit",
+            baseLabel = if (panic) "Unruhe (Stufe 1–4)" else "",
+            topLabel = if (panic) "Panikattacke" else "",
+            unit = { if (it == 1) "1 Episode" else "$it Episoden" },
+            allLabels = true,
+        )
+        HintText("Früh 4–9 · Vorm. 9–12 · Nachm. 12–17 · Abend 17–22 · Nacht 22–4 Uhr. Säule antippen für Details.")
+        d.peak?.meanLevel?.let { HintText("Mittlere Stufe ${d.peak.part.adverb}: ${it.fmt1()}") }
+        if (d.unknown > 0) HintText("${d.unknown} nachgetragene ${if (d.unknown == 1) "Episode" else "Episoden"} ohne Angabe der Tageszeit ${if (d.unknown == 1) "ist" else "sind"} nicht enthalten. Beim Nachtragen lässt sich die Tageszeit jetzt mit angeben.")
+        if (d.peak == null && d.known < de.fembiond.app.domain.UnrestDaytimes.MIN_KNOWN) HintText("Ab ${de.fembiond.app.domain.UnrestDaytimes.MIN_KNOWN} Episoden mit Uhrzeit wird eine Häufung benannt.")
+    }
+}
+
+/** Unruhe am Folgetag nach Uhrzeit und Dosis der Einnahme. */
+@Composable
+fun IntakeEffectsCard(e: de.fembiond.app.domain.IntakeEffects) {
+    if (e.isEmpty) return
+    @Composable
+    fun block(title: String, rows: List<de.fembiond.app.domain.IntakeEffectRow>) {
+        if (rows.isEmpty()) return
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        rows.forEach { r ->
+            RatioBar(r.label, r.share, "${r.nextDayUnrest} von ${r.intakes}", chartColors().unrest)
+            if (r.intakes < de.fembiond.app.domain.IntakeEffectsAnalysis.MIN_PER_GROUP) HintText("Noch zu wenige Einnahmen für eine Aussage.")
+            else r.meanMaxLevel?.let { HintText("Ø höchste Stufe am Folgetag ${it.fmt1()}") }
+        }
+    }
+    SectionCard(title = "Einnahme und Unruhe am Folgetag", icon = Icons.Rounded.Medication) {
+        HintText("Gezählt wird je Einnahme, ob am Tag danach Unruhe erfasst wurde.")
+        block("Nach Uhrzeit der Einnahme", e.byTime)
+        if (e.byTime.isNotEmpty() && e.byDose.isNotEmpty()) HorizontalDivider()
+        block("Nach Dosis", e.byDose)
+        if (e.withTime < e.total) HintText("Bei ${e.total - e.withTime} von ${e.total} Einnahmen ist keine Uhrzeit bekannt – sie lässt sich auf dem Startbildschirm über die Uhrzeit neben dem Haken nachtragen.")
+        HintText("Ein Hinweis fürs Arztgespräch, kein Beleg: Zyklustag, Schlaf und Termine sind nicht herausgerechnet.")
+    }
+}
+
 /** Vergleich ohne / mit Medikation: gleiche Behandlung zusammengefasst, je Kennzahl gemeinsame Skala. */
 @Composable
-fun MedicationCompareCard(compare: List<PeriodCompare>) {
+fun MedicationCompareCard(compare: List<PeriodCompare>, onMarkComplete: (() -> Unit)? = null) {
     fun rows(value: (PeriodCompare) -> Double?, text: (Double) -> String): List<CompareRow> = compare.map { c ->
         val v = value(c)
         CompareRow(c.label, v, v?.let(text) ?: "–", when { c.baseline -> Emphasis.BASELINE; c.detail -> Emphasis.DETAIL; else -> Emphasis.MAIN })
@@ -278,7 +329,7 @@ fun MedicationCompareCard(compare: List<PeriodCompare>) {
             Column(Modifier.padding(start = if (c.detail) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(c.label, style = MaterialTheme.typography.titleSmall)
                 HintText(listOfNotNull(
-                    "${c.trackedDays} Tage mit Einträgen",
+                    "${c.trackedDays} Tage mit Einträgen" + (c.unrestTrackedDays - c.trackedDays).takeIf { it > 0 }?.let { " + $it als ruhig markiert" }.orEmpty(),
                     c.cyclesWithData.takeIf { it > 0 }?.let { "$it ${if (it == 1) "Zyklus" else "Zyklen"}" },
                     c.panicPer30?.let { "Panik ${it.fmt1()}/30 Tage" },
                     c.medianCycle?.let { "Zykluslänge ${it.roundToInt()} Tage" },
@@ -286,6 +337,10 @@ fun MedicationCompareCard(compare: List<PeriodCompare>) {
                 if (c.calmDays < Analytics.MIN_CALM_DAYS && c.trackedDays > 0) HintText("Hier sind fast nur Tage mit Unruhe erfasst – eine Häufigkeit pro 30 Tage wäre irreführend und wird deshalb nicht gezeigt.")
                 if (c.topTerms.isNotEmpty()) HintText("Häufig: " + c.topTerms.take(4).joinToString { "${it.first} ${(it.second * 100).roundToInt()} %" })
             }
+        }
+        if (mixed && onMarkComplete != null) {
+            HintText("Wurde in einem früheren Zeitraum jede Unruhe notiert? Dann lässt er sich als vollständig erfasst markieren – Tage ohne Eintrag zählen dort als ruhig, und der Vergleich wird fair.")
+            androidx.compose.material3.TextButton(onClick = onMarkComplete) { Text("Zeitraum als vollständig markieren") }
         }
         HintText("Für belastbare Vergleiche braucht jede Behandlung mehrere Zyklen. Ein Unterschied belegt noch keine Wirkung.")
     }
@@ -527,7 +582,7 @@ fun AnalysisScreen(data: AppData, nav: NavController) {
     var categories by remember { mutableStateOf(Category.entries.toSet()) }
     val (from, to) = range.range(data)
     val result = remember(data, from, to, categories) {
-        Analytics.analyze(AnalysisInput(data.summary, data.occurrences, data.episodes, data.medications, data.gad, from, to, categories, events = data.events))
+        Analytics.analyze(data.analysisInput(from, to, categories))
     }
     val pc = LocalPhaseColors.current
     val all = categories.containsAll(FILTER_CATEGORIES)
@@ -665,6 +720,8 @@ fun AnalysisScreen(data: AppData, nav: NavController) {
         if (tab == "peri" && showPeri) PerimenopauseCard(data, from, to, result.trackedDays)
 
         if (tab == "unrest" && showMind && result.unrestTotal > 0) UnrestPatternCard(result.unrestPattern)
+        if (tab == "unrest" && showMind && result.unrestTotal > 0) UnrestDaytimeCard(result.daytime)
+        if (tab == "unrest" && showMind) IntakeEffectsCard(result.intakeEffects)
 
         if (tab == "unrest" && showMind && result.unrestTotal > 0) SectionCard(title = "Unruhe nach Zyklusphase", icon = Icons.Rounded.Waves) {
             if (result.unrestTotal == 0) HintText("Im Zeitraum keine Unruhe-Episoden erfasst.") else {
@@ -760,7 +817,7 @@ fun AnalysisScreen(data: AppData, nav: NavController) {
             }
         }
 
-        if (tab == "cycle" && all && result.compare.size >= 2) MedicationCompareCard(result.compare)
+        if (tab == "cycle" && all && result.compare.size >= 2) MedicationCompareCard(result.compare) { nav.navigate(de.fembiond.app.Routes.HISTORY) }
 
         val trendData = result.trends.size >= 2 && (
             (showMind && result.trends.any { (it.unrestCount ?: 0) > 0 || it.gad != null }) ||
