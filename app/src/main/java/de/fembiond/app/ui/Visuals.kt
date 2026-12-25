@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +84,25 @@ fun phaseHeaderBrush(phase: Phase?): Brush {
 }
 
 /**
+ * Zyklustag unter einem Berührpunkt im Ring oder null, wenn der Punkt nicht zum Ring gehört.
+ * Die Trefferfläche reicht vom Rand der Mitte bis zum äußeren Rand – deutlich breiter als der gezeichnete Ring,
+ * damit ein Tag auch auf kleinen Displays getroffen wird. Beim Ziehen ([anywhere]) zählt nur der Winkel.
+ */
+fun ringDayAt(pos: Offset, width: Float, height: Float, total: Int, anywhere: Boolean): Int? {
+    if (total <= 0) return null
+    val stroke = width * 0.075f
+    val radius = width / 2f - stroke * 1.6f
+    val dx = pos.x - width / 2f
+    val dy = pos.y - height / 2f
+    val dist = hypot(dx, dy)
+    if (!anywhere && (dist < radius * 0.6f || dist > width / 2f + stroke)) return null
+    if (dist < stroke) return null
+    var deg = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat() + 90f
+    if (deg < 0) deg += 360f
+    return ((deg / (360f / total)).toInt() + 1).coerceIn(1, total)
+}
+
+/**
  * Zyklusring: ein Segment pro Zyklustag in Phasenfarbe, baut sich beim Öffnen animiert auf.
  * Außen: Unruhe-Punkte (Farbe/Größe nach Stufe) und fruchtbares Fenster; innen: Einnahmetage.
  * Antippen eines Segments meldet den Zyklustag.
@@ -94,6 +115,8 @@ fun CycleRing(
     unrestByDay: Map<Int, Int> = emptyMap(),
     selectedDay: Int? = null,
     onDayTap: ((Int) -> Unit)? = null,
+    /** Lang drücken und um den Ring ziehen: meldet fortlaufend den Tag unter dem Finger. */
+    onDayScrub: ((Int) -> Unit)? = null,
     center: @Composable () -> Unit,
 ) {
     val pc = LocalPhaseColors.current
@@ -103,6 +126,8 @@ fun CycleRing(
     val levelColors = (1..5).associateWith { unrestColor(it) }
     val haptic = LocalHapticFeedback.current
     val total = max(state.expectedLength, state.cycleDay)
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubbed by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
     LaunchedEffect(state.cycleStart) { progress.snapTo(0f); progress.animateTo(1f, tween(1100, easing = FastOutSlowInEasing)) }
 
@@ -110,19 +135,27 @@ fun CycleRing(
         Canvas(
             Modifier.fillMaxSize()
                 .semantics { contentDescription = "Zyklusring, Zyklustag ${state.cycleDay} von etwa ${state.expectedLength}" }
+                .testTag("cycleRing")
+                .pointerInput(total, onDayScrub) {
+                    if (onDayScrub == null) return@pointerInput
+                    var last = -1
+                    fun report(pos: Offset, anywhere: Boolean) {
+                        val day = ringDayAt(pos, size.width.toFloat(), size.height.toFloat(), total, anywhere) ?: return
+                        if (day != last) { last = day; haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); onDayScrub(day) }
+                    }
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { pos -> last = -1; scrubbing = ringDayAt(pos, size.width.toFloat(), size.height.toFloat(), total, false) != null; if (scrubbing) { scrubbed = true; report(pos, false) } },
+                        onDragEnd = { scrubbing = false }, onDragCancel = { scrubbing = false },
+                    ) { change, _ -> if (scrubbing) { change.consume(); report(change.position, true) } }
+                }
                 .pointerInput(total, onDayTap) {
                     if (onDayTap == null) return@pointerInput
-                    detectTapGestures { pos ->
-                        val stroke = size.width * 0.075f
-                        val radius = size.width / 2f - stroke * 1.6f
-                        val dx = pos.x - size.width / 2f
-                        val dy = pos.y - size.height / 2f
-                        if (kotlin.math.abs(hypot(dx, dy) - radius) <= stroke * 1.8f) {
-                            var deg = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat() + 90f
-                            if (deg < 0) deg += 360f
-                            val day = (deg / (360f / total)).toInt() + 1
+                    detectTapGestures(onPress = { scrubbed = false }) { pos ->
+                        // Nach langem Druck hat das Ziehen den Tag schon gewählt – das Loslassen wählt ihn nicht wieder ab
+                        if (scrubbed) return@detectTapGestures
+                        ringDayAt(pos, size.width.toFloat(), size.height.toFloat(), total, false)?.let { day ->
                             haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                            onDayTap(day.coerceIn(1, total))
+                            onDayTap(day)
                         }
                     }
                 },

@@ -77,10 +77,35 @@ import de.fembiond.app.ui.unrestColor
 import de.fembiond.app.ui.weekdayLong
 import java.time.LocalDate
 import java.time.LocalDateTime
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Medication
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import de.fembiond.app.domain.IntakeDay
+import de.fembiond.app.domain.IntakeOverview
+import de.fembiond.app.domain.IntakePlan
+import de.fembiond.app.ui.weekdayAbbr
+import de.fembiond.app.ui.weekdayShort
 
 /** Kurzinfo zu einem im Ring angetippten Tag. */
 @Composable
-fun DayPeek(data: AppData, date: LocalDate, cycleDay: Int, nav: NavController, onClose: () -> Unit) {
+fun DayPeek(
+    data: AppData, date: LocalDate, cycleDay: Int, nav: NavController,
+    onPrev: (() -> Unit)? = null, onNext: (() -> Unit)? = null,
+    onIntake: ((IntakeDay, Boolean) -> Unit)? = null,
+    onClose: () -> Unit,
+) {
     val pc = LocalPhaseColors.current
     val info = if (date.isAfter(data.today)) CycleEngine.projectDay(data.summary, date) else CycleEngine.dayInfo(data.summary, date)
     val terms = data.occurrences.filter { it.date == date && it.term != ScaleTerms.SLEEP_QUALITY && it.term != ScaleTerms.ENERGY }
@@ -94,19 +119,27 @@ fun DayPeek(data: AppData, date: LocalDate, cycleDay: Int, nav: NavController, o
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(date.weekdayLong(), style = MaterialTheme.typography.titleSmall)
+                // Tageweise weiter: trifft man im Ring den Nachbartag, genügt ein Tipp auf den Pfeil
+                IconButton(onClick = { onPrev?.invoke() }, enabled = onPrev != null) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Einen Tag zurück") }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(date.weekdayShort(), style = MaterialTheme.typography.titleMedium)
+                        if (maxUnrest != null) { Spacer(Modifier.width(8.dp)); LevelBadge(maxUnrest, 24.dp) }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         info?.let {
                             Icon(it.phase.icon(), null, tint = pc.of(it.phase), modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
                         }
                         Text("Zyklustag $cycleDay" + (info?.let { " · ${it.phase.label}" } ?: "") + if (date.isAfter(data.today)) " (Prognose)" else "",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                 }
-                if (maxUnrest != null) LevelBadge(maxUnrest, 26.dp)
-                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Schließen") }
+                IconButton(onClick = { onNext?.invoke() }, enabled = onNext != null) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Einen Tag weiter") }
+            }
+            // Einnahme direkt hier abhaken oder nachtragen – der Haken gilt für den angezeigten Tag
+            if (onIntake != null && !date.isAfter(data.today)) {
+                IntakePlan.dueOn(data.medications, data.summary, data.intakes, date).forEach { d -> IntakeCheckRow(d, data.today) { onIntake(d, it) } }
             }
             events.forEach { HintText("Ereignis: ${it.displayName}") }
             if (terms.isNotEmpty()) ChipFlow { terms.forEach { TermChip(it, false, null, {}) } }
@@ -116,11 +149,90 @@ fun DayPeek(data: AppData, date: LocalDate, cycleDay: Int, nav: NavController, o
                 Text("Im Zyklus typisch", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
                 TypicalFacts(knowledge.facts)
             }
-            Row {
+            ChipFlow {
                 if (!date.isAfter(data.today)) TextButton(onClick = { nav.navigate(Routes.day(date)) }) { Text("Tag öffnen") }
                 TextButton(onClick = { nav.navigate(Routes.knowledge(cycleDay)) }) { Text("Zyklus-Wissen") }
+                TextButton(onClick = onClose) { Text("Schließen") }
             }
         }
+    }
+}
+
+/** Eine Zeile „Einnahme am … abgehakt“ – die ganze Zeile ist antippbar, das Datum steht immer dabei. */
+@Composable
+fun IntakeCheckRow(day: IntakeDay, today: LocalDate, showName: Boolean = true, onChange: (Boolean) -> Unit) {
+    val whenText = when (java.time.temporal.ChronoUnit.DAYS.between(today, day.date)) { 0L -> "Heute"; -1L -> "Gestern"; else -> "Am ${day.date.weekdayShort()}" }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .toggleable(day.taken, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 48.dp).padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = day.taken, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+        Column {
+            Text(if (day.taken) "$whenText eingenommen" else "$whenText noch offen", style = MaterialTheme.typography.bodyLarge)
+            if (showName) Text(day.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * Medikation auf dem Startbildschirm: heute abhaken und die letzten Tage auf einen Blick.
+ * Jeder Tag der Woche ist antippbar – so lässt sich eine vergessene Einnahme ohne Umweg nachtragen.
+ */
+@Composable
+fun IntakeCard(o: IntakeOverview, today: LocalDate, onSet: (IntakeDay, Boolean) -> Unit) {
+    val m = o.current
+    SectionCard(title = m.displayName(), icon = Icons.Rounded.Medication) {
+        if (o.today.due) IntakeCheckRow(o.today, today, showName = false) { onSet(o.today, it) }
+        else HintText("Heute keine Einnahme laut Schema (${m.scheduleLabel()}).")
+
+        if (o.days.dropLast(1).any { it.due || it.taken }) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                o.days.forEach { d -> IntakeDayCell(d, d.date == today, Modifier.weight(1f)) { onSet(d, it) } }
+            }
+            val open = o.open
+            if (open.isEmpty()) HintText("Tag antippen, um eine Einnahme nachzutragen oder zu korrigieren.")
+            else {
+                HintText("Noch offen: ${open.joinToString { it.date.weekdayShort() }} – Tag antippen zum Nachtragen.")
+                open.lastOrNull { it.date == today.minusDays(1) }?.let { y ->
+                    FilledTonalButton(onClick = { onSet(y, true) }) { Text("Gestern eingenommen") }
+                }
+            }
+        }
+        m.reviewDate?.let { r ->
+            val days = java.time.temporal.ChronoUnit.DAYS.between(today, r)
+            if (days in 0..14) HintText("Neubefund/Arzttermin ${relativeDays(today, r)} (${r.dm()}). Den Arztbericht kannst du unter Mehr → Export erstellen.")
+        }
+    }
+}
+
+@Composable
+private fun IntakeDayCell(d: IntakeDay, isToday: Boolean, modifier: Modifier, onChange: (Boolean) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val state = when { d.taken -> "eingenommen"; d.due -> "offen"; else -> "keine Einnahme vorgesehen" }
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp))
+            .then(if (d.due || d.taken) Modifier.toggleable(d.taken, role = Role.Checkbox, onValueChange = onChange) else Modifier)
+            .semantics(mergeDescendants = true) { contentDescription = "${d.date.weekdayLong()}: $state" }
+            .heightIn(min = 64.dp).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(d.date.weekdayAbbr(), style = MaterialTheme.typography.labelMedium,
+            color = if (isToday) scheme.primary else scheme.onSurfaceVariant, fontWeight = if (isToday) FontWeight.Bold else null)
+        Box(
+            Modifier.size(28.dp).then(when {
+                d.taken -> Modifier.background(scheme.primary, CircleShape)
+                d.due -> Modifier.border(2.dp, scheme.primary, CircleShape)
+                else -> Modifier
+            }),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                d.taken -> Icon(Icons.Rounded.Check, null, tint = scheme.onPrimary, modifier = Modifier.size(18.dp))
+                !d.due -> Box(Modifier.size(6.dp).background(scheme.outlineVariant, CircleShape))
+            }
+        }
+        Text("${d.date.dayOfMonth}.", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
     }
 }
 

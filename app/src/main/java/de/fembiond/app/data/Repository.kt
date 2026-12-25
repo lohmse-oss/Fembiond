@@ -390,6 +390,12 @@ class Repository(
     suspend fun setIntake(phaseId: Long, date: LocalDate, taken: Boolean) =
         dao.upsertIntake(IntakeEntity(phaseId, date.toEpochDay(), taken))
 
+    /** Haken für einen Tag der Behandlung setzen oder lösen – unabhängig davon, unter welcher Phase er gespeichert ist. */
+    suspend fun setIntake(day: de.fembiond.app.domain.IntakeDay, taken: Boolean) {
+        if (taken) day.phase?.let { setIntake(it.id, day.date, true) }
+        else day.takenPhaseIds.forEach { setIntake(it, day.date, false) }
+    }
+
     // ---------- GAD-7 ----------
 
     suspend fun saveGad(date: LocalDate, answers: List<Int>) =

@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -56,6 +59,25 @@ class ScreenshotTest {
     @Test fun home() = shot("01_heute") { HomeScreen(it, data, rememberNavController()) }
     @Config(qualifiers = "w412dp-h3600dp-xxhdpi")
     @Test fun homeDark() = shot("01_heute_dunkel", dark = true) { HomeScreen(it, data, rememberNavController()) }
+    /** Kleines Display: gestern im Ring gewählt, die Einnahme lässt sich direkt dort oder im Wochenstreifen nachtragen. */
+    @Config(qualifiers = "w320dp-h1700dp-xhdpi")
+    @Test fun homeDaySelected() {
+        val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        val yesterday = data.today.minusDays(1)
+        val d = data.copy(intakes = data.intakes.filter { it.second != yesterday }.toSet())
+        compose.setContent { FembiondTheme(ThemeMode.LIGHT) { HomeScreen(vm, d, rememberNavController()) } }
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(1500); compose.waitForIdle()
+        val state = d.summary.current!!
+        val total = maxOf(state.expectedLength, state.cycleDay)
+        compose.onNodeWithTag("cycleRing").performTouchInput {
+            val stroke = width * 0.075f
+            val r = width / 2f - stroke * 1.6f
+            val a = Math.toRadians((-90f + (state.cycleDay - 1.5f) * 360f / total).toDouble())
+            click(androidx.compose.ui.geometry.Offset(width / 2f + (r * kotlin.math.cos(a)).toFloat(), height / 2f + (r * kotlin.math.sin(a)).toFloat()))
+        }
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(800); compose.waitForIdle()
+        compose.onRoot().captureRoboImage("$dir/01_heute_tag_gewaehlt.png")
+    }
     @Test fun entry() = shot("02_eingabe") {
         EntryScreen(it, data, rememberNavController(), null, false, "Bin heute ziemlich müde, hab seit Mittag Kopfweh und so eine innere Unruhe, so Stärke drei. Ohrensausen")
     }

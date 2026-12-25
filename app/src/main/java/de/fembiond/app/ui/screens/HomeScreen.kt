@@ -86,6 +86,7 @@ import de.fembiond.app.ui.icon
 import de.fembiond.app.ui.relativeDays
 import de.fembiond.app.ui.theme.LocalPhaseColors
 import de.fembiond.app.ui.weekdayLong
+import de.fembiond.app.ui.weekdayShort
 import de.fembiond.app.ui.TermChip
 
 @Composable
@@ -157,14 +158,26 @@ fun HomeScreen(vm: AppViewModel, data: AppData, nav: NavController) {
             val unrestByDay = data.episodes.filter { !it.date.isBefore(current.cycleStart) }
                 .groupBy { daysBetween(current.cycleStart, it.date) + 1 }.mapValues { (_, l) -> l.maxOf { it.level } }
             SectionCard(container = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f)) {
+                val ringTotal = maxOf(current.expectedLength, current.cycleDay)
+                // Auf schmalen Displays bekommt der Ring die volle Breite – größere Segmente lassen sich leichter treffen
+                val ringPad = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380) 0.dp else 16.dp
                 CycleRing(
-                    current, medDays, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    current, medDays, Modifier.fillMaxWidth().padding(horizontal = ringPad),
                     unrestByDay = unrestByDay, selectedDay = selectedDay,
                     onDayTap = { d -> selectedDay = if (selectedDay == d) null else d },
+                    onDayScrub = { d -> selectedDay = d },
                 ) {
+                    val sel = selectedDay
                     Text("Zyklustag", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${current.cycleDay}", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.onSurface)
-                    if (phase != null) {
+                    Text("${sel ?: current.cycleDay}", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.onSurface)
+                    if (sel != null) {
+                        // Zeigt sofort im Blickfeld, welcher Tag getroffen wurde
+                        val d = current.cycleStart.plusDays(sel - 1L)
+                        Text(
+                            when (daysBetween(today, d)) { 0 -> "heute"; -1 -> "gestern"; 1 -> "morgen"; else -> d.weekdayShort() },
+                            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else if (phase != null) {
                         Row(
                             Modifier.clip(RoundedCornerShape(12.dp)).clickable { phaseDialog = true }.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -176,10 +189,17 @@ fun HomeScreen(vm: AppViewModel, data: AppData, nav: NavController) {
                     }
                 }
                 AnimatedVisibility(selectedDay != null) {
-                    selectedDay?.let { d -> DayPeek(data, current.cycleStart.plusDays(d - 1L), d, nav) { selectedDay = null } }
+                    selectedDay?.let { d ->
+                        DayPeek(
+                            data, current.cycleStart.plusDays(d - 1L), d, nav,
+                            onPrev = if (d > 1) ({ selectedDay = d - 1 }) else null,
+                            onNext = if (d < ringTotal) ({ selectedDay = d + 1 }) else null,
+                            onIntake = { day, taken -> vm.run { setIntake(day, taken) } },
+                        ) { selectedDay = null }
+                    }
                 }
                 if (selectedDay == null) {
-                    HintText("Tipp: Tippe auf einen Tag im Ring für Details. Punkte außen zeigen Unruhe.", Modifier.fillMaxWidth(), center = true)
+                    HintText("Tipp: Tippe auf einen Tag im Ring für Details – mit den Pfeilen wechselst du tageweise. Oder lange drücken und um den Ring ziehen.", Modifier.fillMaxWidth(), center = true)
                     val typical = de.fembiond.app.domain.CycleKnowledge.forDate(s, data.medications, today, today)?.facts.orEmpty()
                     if (typical.isNotEmpty()) TextButton(onClick = { nav.navigate(Routes.knowledge(current.cycleDay)) }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Rounded.Lightbulb, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
@@ -236,6 +256,11 @@ fun HomeScreen(vm: AppViewModel, data: AppData, nav: NavController) {
             WeekStrip(stripDays(data), today) { nav.navigate(Routes.day(it)) }
         }
 
+        // Medikation: täglicher Handgriff, deshalb weit oben und immer an derselben Stelle
+        de.fembiond.app.domain.IntakePlan.overviews(data.medications, s, data.intakes, today).forEach { o ->
+            IntakeCard(o, today) { day, taken -> vm.run { setIntake(day, taken) } }
+        }
+
         // „Heute wichtig“: Hinweise als wischbare Karten
         TodayCarousel(data, nav)
 
@@ -264,25 +289,6 @@ fun HomeScreen(vm: AppViewModel, data: AppData, nav: NavController) {
             }
         }
 
-        // Medikation
-        data.medications.filter { it.activeOn(today) }.forEach { m ->
-            val due = CycleEngine.intakeDue(m, s, today)
-            val taken = (m.id to today) in data.intakes
-            SectionCard(title = m.displayName(), icon = Icons.Rounded.Medication) {
-                if (due) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { vm.run { setIntake(m.id, today, !taken) } }) {
-                        Checkbox(checked = taken, onCheckedChange = { vm.run { setIntake(m.id, today, it) } })
-                        Text(if (taken) "Heute eingenommen" else "Heute fällig (${m.scheduleLabel()})", style = MaterialTheme.typography.bodyLarge)
-                    }
-                } else {
-                    HintText("Heute keine Einnahme laut Schema (${m.scheduleLabel()}).")
-                }
-                m.reviewDate?.let { r ->
-                    val days = daysBetween(today, r)
-                    if (days in 0..14) HintText("Neubefund/Arzttermin ${relativeDays(today, r)} (${r.dm()}). Den Arztbericht kannst du unter Mehr → Export erstellen.")
-                }
-            }
-        }
 
         // Heutige Einträge
         val todays = data.entries.filter { it.time.toLocalDate() == today }

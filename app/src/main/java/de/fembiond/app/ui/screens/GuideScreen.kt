@@ -71,7 +71,8 @@ object Guide {
 - **Phase antippen**, um sie für den aktuellen Zyklus manuell festzulegen.
 - Die nächste Periode wird als **Spanne** angegeben. Bei unregelmäßigen Zyklen wird sie breiter; unter zyklischem Progesteron rechnet die App mit der Abbruchblutung nach der letzten Einnahme.
 - **Periode beginnt/endet heute** setzt Beginn und Ende mit einem Tipp.
-- **Tag im Ring antippen** zeigt eine Kurzinfo zu diesem Tag. Farbige Punkte außen am Ring markieren Unruhe – je größer und röter, desto stärker.
+- **Tag im Ring antippen** zeigt eine Kurzinfo zu diesem Tag; der gewählte Tag steht groß in der Mitte. Es genügt, ungefähr zu treffen: Mit den **Pfeilen** in der Kurzinfo wechselst du tageweise, oder du **drückst lange und ziehst** um den Ring. In der Kurzinfo lässt sich auch die Einnahme für diesen Tag abhaken.
+- Farbige Punkte außen am Ring markieren Unruhe – je größer und röter, desto stärker.
 - Der Kopfbereich ist in der Farbe der aktuellen Phase hinterlegt.
 - Der **Wochenstreifen** unter dem Ring zeigt die letzten Tage mit Phase (Balken), Unruhe (Punkt) und Schlafqualität (Mond). Nach links wischen für frühere Wochen, antippen öffnet den Tag.
 - **Letzte 14 Tage**: kleine Verläufe für Unruhe, Schlaf, Energie und Perimenopause-Beschwerden.
@@ -151,6 +152,7 @@ object Guide {
 - Die Schreibweise ist egal: „Progesteron“, der Name des Präparats oder beides zusammen werden als **dieselbe Behandlung** erkannt und in der Auswertung zusammengefasst. Leerzeichen, Striche und ® spielen keine Rolle.
 - Ist dieselbe Behandlung versehentlich doppelt eingetragen, bietet die App **Zusammenführen** an – abgehakte Einnahmen bleiben erhalten.
 - Bei zyklischem Schema erinnert die App an fälligen Tagen; die Einnahme hakst du auf dem Startbildschirm oder direkt im Widget ab.
+- **Einnahme vergessen abzuhaken?** Die Medikationskarte auf dem Startbildschirm zeigt die letzten 7 Tage als Kreise: Haken = eingenommen, leerer Kreis = offen. Tag antippen trägt nach oder korrigiert; für den Vortag gibt es zusätzlich die Taste **Gestern eingenommen**. Dasselbe geht über einen Tag im Zyklusring oder im Kalender.
 - Zyklen unter Medikation werden markiert und fließen nicht in die natürliche Grundlinie und die Perimenopause-Einordnung ein.
 """.trimIndent()),
         GuideSection("calendar", "Kalender", Icons.Rounded.CalendarMonth, """

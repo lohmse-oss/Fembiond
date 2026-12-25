@@ -225,16 +225,9 @@ fun DayScreen(vm: AppViewModel, data: AppData, nav: NavController, date: LocalDa
             TextButton(onClick = { nav.navigate(Routes.knowledge(knowledge.cycleDay)) }) { Text("Mehr im Zyklus-Wissen") }
         }
 
-        data.medications.filter { CycleEngine.intakeDue(it, data.summary, date) }.forEach { m ->
-            val taken = (m.id to date) in data.intakes
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Medication, null, tint = MaterialTheme.colorScheme.tertiary)
-                    Spacer(Modifier.width(8.dp))
-                    Text(m.displayName(), Modifier.weight(1f))
-                    Checkbox(taken, { vm.run { setIntake(m.id, date, it) } })
-                }
-            }
+        val intakeDays = de.fembiond.app.domain.IntakePlan.dueOn(data.medications, data.summary, data.intakes, date)
+        if (intakeDays.isNotEmpty() && !date.isAfter(data.today)) SectionCard(title = "Einnahme", icon = Icons.Rounded.Medication) {
+            intakeDays.forEach { d -> IntakeCheckRow(d, data.today) { taken -> vm.run { setIntake(d, taken) } } }
         }
 
         if (dayEvents.isNotEmpty()) SectionCard(title = "Ereignisse", icon = Icons.Rounded.Event) {
